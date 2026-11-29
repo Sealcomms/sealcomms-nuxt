@@ -47,7 +47,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p src/runtime/server/tsconfig.json && cd playground && nuxi prepare && vue-tsc --noEmit -p .nuxt/tsconfig.app.json && vue-tsc --noEmit -p .nuxt/tsconfig.server.json",
-    "prepare": "nuxt-module-build build",
+    "prepare": "nuxt-module-build prepare && nuxt-module-build build",
     "dev:link-core": "npm install --no-save ../sealcomms-js"
   },
   "dependencies": {
