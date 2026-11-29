@@ -1,7 +1,7 @@
 // Client plugin in a Nuxt runtime (happy-dom): state, sealed $fetch, hooks, i18n and session end.
 import { describe, expect, it } from 'vitest'
 import { useNuxtApp, useRoute } from '#imports'
-import { useSealcomms, useSealcommsFetch, sealcommsErrorOf } from '#imports'
+import { createSealcommsAxiosAdapter, useSealcomms, useSealcommsFetch, sealcommsErrorOf } from '#imports'
 
 const events = () => (globalThis as unknown as { __sealcommsTestEvents: { notices: string[], ended: string[], headersAsked: number } }).__sealcommsTestEvents
 
@@ -31,17 +31,6 @@ describe('client plugin', () => {
     expect(notes.data.length).toBeGreaterThan(0)
     const raw = await s.fetch('/v1/notes', { method: 'POST', headers: { 'authorization': `Bearer ${login.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'n' }) })
     expect(raw.status).toBe(201)
-  })
-
-  it('sends non-JSON bodies through $fetch as raw sealed bodies with their type', async () => {
-    const s = useSealcomms()
-    const login = await s.$fetch<{ token: string }>('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
-    const auth = { authorization: `Bearer ${login.token}` }
-    const form = await s.$fetch<{ type: string, text: string }>('/v1/echo', { method: 'POST', headers: auth, body: new URLSearchParams({ a: '1', b: 'two words' }) })
-    expect(form.type).toContain('application/x-www-form-urlencoded')
-    expect(form.text).toBe('a=1&b=two+words')
-    const json = await s.$fetch<{ type: string | null, data: unknown }>('/v1/echo', { method: 'POST', headers: auth, body: { x: 1 } })
-    expect(json).toMatchObject({ type: null, data: { x: 1 } })
   })
 
   it('uses the host i18n first, then module messages, then English', () => {
@@ -98,5 +87,35 @@ describe('client plugin', () => {
     expect(sealed?.code).toBe('forbidden_field')
     expect(sealed?.messageKey).toBe('sealcomms.generic')
     expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  // Local refusals are notified (debounced 3 s), so they run after the session tests.
+  it('sends form bodies as data and refuses untyped non-JSON strings (invalid_body)', async () => {
+    const s = useSealcomms()
+    const login = await s.$fetch<{ token: string }>('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
+    const auth = { authorization: `Bearer ${login.token}` }
+    const form = await s.$fetch<{ type: string | null, data: unknown }>('/v1/echo', { method: 'POST', headers: auth, body: new URLSearchParams({ 'a': '1', 'b': 'two words', 'tags[]': 'x' }) })
+    expect(form).toMatchObject({ type: null, data: { a: '1', b: 'two words', tags: ['x'] } })
+    const json = await s.$fetch<{ type: string | null, data: unknown }>('/v1/echo', { method: 'POST', headers: auth, body: { x: 1 } })
+    expect(json).toMatchObject({ type: null, data: { x: 1 } })
+    const csv = await s.$fetch<{ type: string, text: string }>('/v1/echo', { method: 'POST', headers: { ...auth, 'content-type': 'text/csv' }, body: 'a,b\n1,2' })
+    expect(csv).toMatchObject({ type: 'text/csv', text: 'a,b\n1,2' })
+    const err = await s.$fetch('/v1/echo', { method: 'POST', headers: auth, body: 'not json' }).catch(e => e)
+    expect(sealcommsErrorOf(err)?.code).toBe('invalid_body')
+    expect(sealcommsErrorOf(err)?.messageKey).toBe('sealcomms.generic')
+  })
+
+  it('carries axios-serialized bodies through the adapter', async () => {
+    const s = useSealcomms()
+    const login = await s.$fetch<{ token: string }>('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
+    const adapter = createSealcommsAxiosAdapter(s.fetch)
+    const headers = { authorization: `Bearer ${login.token}` }
+    // What axios hands to an adapter after transformRequest: objects as JSON, URLSearchParams as a form string.
+    const json = await adapter({ url: '/v1/echo', method: 'post', headers: { ...headers, 'Content-Type': 'application/json' }, data: '{"x":1}' })
+    expect(json.data).toMatchObject({ data: { x: 1 } })
+    const form = await adapter({ url: '/v1/echo', method: 'post', headers: { ...headers, 'Content-Type': 'application/x-www-form-urlencoded;charset=utf-8' }, data: 'a=1&b=2' })
+    expect(form.data).toMatchObject({ type: null, data: { a: '1', b: '2' } })
+    const err = await adapter({ url: '/v1/echo', method: 'post', headers, data: 'plain words' }).catch(e => e)
+    expect(sealcommsErrorOf(err)?.code).toBe('invalid_body')
   })
 })
