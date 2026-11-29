@@ -1,0 +1,311 @@
+# @santosalan/sealcomms-nuxt
+
+Nuxt module for **Sealcomms** (`sealcomms-v1`). Sealcomms adds end-to-end encryption between the browser and your API, on top of TLS. This module wires the [`@santosalan/sealcomms`](https://github.com/Sealcomms/sealcomms-js) JavaScript package into Nuxt:
+
+- **A browser client.** It is created only in the browser and exposed through `useSealcomms()`, `$sealcommsFetch` (an ofetch instance) and `useSealcommsFetch()`.
+- **A BFF proxy route in Nitro**, default prefix `/api`. It forwards sealed requests to your API byte for byte and signs each route with the BFF secret.
+- **The download service worker**, served by the module.
+- **SSR safety.** Nothing cryptographic runs during server rendering, and protected requests are never sent in plain from the server.
+
+It works with Nuxt 3 (≥ 3.12) and Nuxt 4.
+
+## Install in 5 minutes
+
+**1. Add the module.** While the repositories are private, install both packages from GitHub:
+
+```bash
+npm install github:Sealcomms/sealcomms-js github:Sealcomms/sealcomms-nuxt
+```
+
+Then add the module to `nuxt.config.ts`. You can also use `npx nuxi module add @santosalan/sealcomms-nuxt` once the package is published.
+
+```ts
+export default defineNuxtConfig({
+  modules: ['@santosalan/sealcomms-nuxt'],
+  sealcomms: {
+    handshakeRoutes: ['/v1/auth/login', '/v1/auth/password/reset'],
+    loginRoutes: ['/v1/auth/login'],
+    excludedRoutes: ['/v1/webhooks/*'],
+  },
+})
+```
+
+**2. Set the environment.** Example `.env`:
+
+```dotenv
+# Public signing keys of your API (current,next), printed by the API's key generator.
+NUXT_PUBLIC_SEALCOMMS_PINNED_SIGNING_KEYS=base64CurrentKey=,base64NextKey=
+# The API the BFF forwards to. /api/v1/notes in the browser becomes <upstream>/v1/notes.
+NUXT_SEALCOMMS_UPSTREAM=http://api.internal/api
+# Must match SEALCOMMS_BFF_CLIENTS and SEALCOMMS_BFF_SECRET_<ID> on the API.
+NUXT_SEALCOMMS_BFF_CLIENT_ID=web
+NUXT_SEALCOMMS_BFF_SECRET=at-least-32-bytes-of-random-text
+```
+
+**3. Call your API with the sealed `$fetch`:**
+
+```ts
+const { $sealcommsFetch } = useNuxtApp()
+const { token } = await $sealcommsFetch('/v1/auth/login', { method: 'POST', body: { email, password } })
+const notes = await $sealcommsFetch('/v1/notes', { headers: { authorization: `Bearer ${token}` } })
+```
+
+That is all. Relative URLs are joined to the API base, which defaults to the BFF prefix `/api`. Bodies, queries and answers keep their usual `$fetch` shape, and encryption happens underneath.
+
+## Environment variables
+
+Every option is in `runtimeConfig`, so it can be overridden at run time with the standard Nuxt variables. Lists accept a comma-separated string or a JSON array.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NUXT_PUBLIC_SEALCOMMS_API_BASE` | BFF prefix (`/api`) | Base URL the browser calls. Set an absolute URL to call an API directly, without the BFF. |
+| `NUXT_PUBLIC_SEALCOMMS_PINNED_SIGNING_KEYS` | — | Comma-separated base64 Ed25519 public keys. Without pins the client stays `UNAVAILABLE`, except in dev mode. |
+| `NUXT_PUBLIC_SEALCOMMS_DEV` | `true` under `nuxi dev`, else `false` | Accept unsigned answers when nothing is pinned. Always off in production builds, whatever the value. |
+| `NUXT_PUBLIC_SEALCOMMS_BINDING_STORAGE` | `auto` | `auto`, `wrapped` or `plain` (see Security). |
+| `NUXT_PUBLIC_SEALCOMMS_STORAGE` | `local` | `local` or `session`: where the session record lives. Use the same scope as your auth token. |
+| `NUXT_PUBLIC_SEALCOMMS_STORAGE_KEY` | `sealcomms.session` | Storage key of the record. |
+| `NUXT_PUBLIC_SEALCOMMS_CREDENTIALS` | fetch default | Credentials mode for the mechanism's own calls (`include` for cookie sessions on another origin). |
+| `NUXT_PUBLIC_SEALCOMMS_HANDSHAKE_ROUTES` | — | Routes that consume a handshake (login, password reset, …). Globs with `*`. |
+| `NUXT_PUBLIC_SEALCOMMS_LOGIN_ROUTES` | = handshake routes | Handshake routes whose 2xx answer starts a session. |
+| `NUXT_PUBLIC_SEALCOMMS_EXCLUDED_ROUTES` | — | Routes outside the mechanism. They must match the API configuration. |
+| `NUXT_PUBLIC_SEALCOMMS_ENDPOINTS_DETAILS` (`_HANDSHAKE`, `_CLIENT_INCIDENTS`, `_INCIDENTS`) | `/sealcomms/...` | Endpoint paths relative to the API base. |
+| `NUXT_PUBLIC_SEALCOMMS_LOGIN_PATH` | `/login` | Page to go to when the session ends; empty disables the redirect. |
+| `NUXT_PUBLIC_SEALCOMMS_SSR` | `throw` | Protected requests during SSR: `throw` or `skip`. |
+| `NUXT_PUBLIC_SEALCOMMS_NOTIFY_CONSOLE` | `true` | Also log notices with `console.warn`. |
+| `NUXT_PUBLIC_SEALCOMMS_SERVICE_WORKER_ENABLED` | `true` | Register the download worker after login. |
+| `NUXT_SEALCOMMS_UPSTREAM` | — | **Server only.** API base URL the BFF forwards to. A path such as `/fake-api` targets a route of the same Nitro app. |
+| `NUXT_SEALCOMMS_BFF_CLIENT_ID` | — | **Server only.** BFF client id (`^[a-z0-9][a-z0-9_-]{0,31}$`). Falls back to `SEALCOMMS_BFF_CLIENT_ID`. |
+| `NUXT_SEALCOMMS_BFF_SECRET` | — | **Server only.** At least 32 bytes. Falls back to `SEALCOMMS_BFF_SECRET`. |
+| `NUXT_SEALCOMMS_TRUST_FORWARDED_HEADERS` | `false` | **Server only.** Take `x-forwarded-host/proto/for` from the front proxy. Leave it off when browsers reach Nitro directly. |
+
+The following are build-time options in `nuxt.config.ts` only, because they decide which routes exist:
+- `bff.enabled`
+- `bff.prefix`
+- `serviceWorker.path`
+- `messages`
+- `i18n`
+- `autoStart`
+
+## Options
+
+```ts
+sealcomms: {
+  apiBase: '',                 // default: the BFF prefix under app.baseURL
+  pinnedSigningKeys: '',
+  dev: undefined,              // default: nuxt.options.dev
+  bindingStorage: 'auto',
+  storage: 'local',
+  storageKey: 'sealcomms.session',
+  credentials: '',
+  endpoints: {},               // { details, handshake, clientIncidents, incidents }
+  handshakeRoutes: [],
+  loginRoutes: [],
+  excludedRoutes: [],
+  loginPath: '/login',
+  autoStart: true,             // start when the app is mounted
+  ssr: 'throw',
+  notifyConsole: true,
+  i18n: true,                  // use $i18n when @nuxtjs/i18n is installed
+  messages: {},                // per-key overrides of the English texts
+  serviceWorker: { enabled: true, path: '/sealcomms-download-sw.js' },
+  bff: { enabled: true, prefix: '/api', clientId: '', secret: '', upstream: '', trustForwardedHeaders: false },
+}
+```
+
+Route lists use the paths the browser calls. You can write them relative to the API base (`/v1/auth/login`) or as full paths (`/api/v1/auth/login`).
+
+## How the BFF works
+
+```
+browser ──TLS──▶ Nuxt/Nitro  /api/**  ──▶  API  <upstream>/**
+  seals requests         forwards bodies byte for byte        opens, checks route signature,
+  opens responses        signs "GET /api/v1/notes" → API path  seals the response (HTTP 200)
+```
+
+For every request under the prefix, the built-in route does the following:
+
+1. **Strips route headers.** It removes the `x-sealcomms-client`, `x-sealcomms-route` and `x-sealcomms-route-signature` headers a browser may send, along with hop-by-hop headers.
+2. **Signs the route.** It reads the nonce of the sealed payload without opening anything (proof header, JSON `request` or multipart `x-sealcomms-nonce`). Then it signs `METHOD browser-path` with your client id and secret, against the API method and path it actually calls.
+3. **Forwards the public host.** It sets `x-forwarded-host`, `x-forwarded-proto` and `x-forwarded-for`, so the API signs the right audience and rate-limits the right IP. These values come from the connection itself unless `trustForwardedHeaders` is on.
+4. **Proxies details and handshake with `no-store`.**
+5. **Fails closed.** A sealed request without a valid secret gets `503 misconfigured`, and an undecodable sealed carrier gets `400 invalid_payload`. The BFF answers both itself.
+6. **Leaves excluded routes alone.** It never looks for a nonce on excluded routes, so plain multipart uploads to them keep working.
+
+The query string is kept. Answers are passed through unchanged, including `x-sealcomms-envelope` and `x-sealcomms-error`. The BFF never opens or logs payloads.
+
+The API must list the BFF: `SEALCOMMS_BFF_CLIENTS=web`, `SEALCOMMS_BFF_SECRET_WEB=<same secret>`. It must also trust the Nitro host as a proxy (`SEALCOMMS_TRUSTED_PROXIES`). With `SEALCOMMS_REQUIRE_ROUTE_SIGNATURE=true`, only the BFF can reach protected routes.
+
+### Adding authentication on the way
+
+You can turn a session cookie into a bearer token, or add a gateway key, from a Nitro plugin:
+
+```ts
+// server/plugins/sealcomms-auth.ts
+export default defineNitroPlugin((nitro) => {
+  nitro.hooks.hook('sealcomms:bff:request', ({ event, headers }) => {
+    const token = getCookie(event, 'session')
+    if (token) headers.set('authorization', `Bearer ${token}`)
+  })
+})
+```
+
+The hook runs for forwarded routes. It does not run for the details or handshake proxy.
+
+### Prefix clashes
+
+The route is registered as `<prefix>/**`. Nitro normally matches your own, more specific `server/api/*` routes first, but sharing a prefix makes it unclear which code answers a path. If you keep your own API routes, give the BFF its own prefix, for example `bff: { prefix: '/bff' }`.
+
+### Bring your own proxy
+
+If you already have a proxy, set `bff: false`. These server utils stay auto-imported in Nitro:
+
+```ts
+// server/routes/gateway/[...path].ts
+export default defineEventHandler(async (event) => {
+  // Same rules as the built-in route, with your own path mapping:
+  return forwardSealcommsRequest(event, { apiPath: `/v2/${getRouterParam(event, 'path')}` })
+})
+
+// Or sign only, and send the request yourself:
+const signed = await signSealcommsRequest(event, { apiUrl: 'http://api.internal/api/v1/notes', apiMethod: 'GET' })
+if (!signed.ok) return signed.response            // 503 misconfigured / 400 invalid_payload
+await fetch('http://api.internal/api/v1/notes', { headers: signed.headers, body: signed.body })
+```
+
+Other utils: `useSealcommsSigner(event)` returns the `BffSigner` of `@santosalan/sealcomms/bff`, and `sealcommsBffSettings(event)` and `sealcommsPeer(event)` expose the settings and the connection values. For JSON bodies, `signSealcommsRequest` reads the body to find the nonce and returns it as `body`, so you forward exactly those bytes.
+
+## Using it in the app
+
+```ts
+const sealcomms = useSealcomms()
+sealcomms.state        // Ref<'UNKNOWN' | 'SECURE' | 'PLAIN' | 'UNAVAILABLE'>
+sealcomms.hasSession   // Ref<boolean>
+sealcomms.$fetch       // ofetch instance (also nuxtApp.$sealcommsFetch)
+sealcomms.fetch        // fetch-compatible function
+await sealcomms.download('/v1/files/7', { headers }, { filename: 'report.pdf' })
+await sealcomms.logout() // after your API logout call
+sealcomms.translate('sealcomms.unavailable')
+sealcomms.client.value   // the SealcommsClient (browser only)
+```
+
+`useSealcommsFetch(url, options)` is `useFetch` over the sealed `$fetch`, with `server: false` forced.
+
+To add the token on every request, create a derived instance:
+
+```ts
+const api = useNuxtApp().$sealcommsFetch.create({
+  onRequest({ options }) { options.headers.set('authorization', `Bearer ${useAuth().token.value}`) },
+})
+```
+
+### Errors
+
+Mechanism failures reject with a `SealcommsError` (`code`, `messageKey`), which ofetch wraps as the `cause` of its `FetchError`. Use `sealcommsErrorOf(e)` (auto-imported) to get it. The user has already been notified through the notify hook.
+
+Application statuses, such as 4xx bodies of your API, behave as usual: they are opened and given to ofetch, which throws its normal error for them. The sealed `$fetch` is created with `retry: 0`, because the client already retries where the spec allows it.
+
+### axios
+
+Interceptors cannot change the transport, so axios uses an adapter:
+
+```ts
+const api = axios.create({ adapter: createSealcommsAxiosAdapter(useSealcomms().fetch) })
+await api.post('/v1/notes', { text: 'hello' }, { headers: { authorization: `Bearer ${token}` } })
+```
+
+Leave `baseURL` empty, or relative to the API base. Supported: `params`, `headers`, `data`, `responseType` (`json`, `text`, `blob`, `arraybuffer`, `stream`), `signal`, `withCredentials` and `validateStatus`. Errors look like axios errors (`isAxiosError`, `response`).
+
+### Any other library
+
+`useSealcomms().fetch` has the `fetch` signature, so you can pass it to ky, openapi-fetch, or anything else that accepts a custom fetch.
+
+## Hooks
+
+Register them in a client plugin:
+
+```ts
+export default defineNuxtPlugin((nuxtApp) => {
+  // Clear your own auth when the Sealcomms session ends (missing key, key rotation, logout).
+  nuxtApp.hook('sealcomms:session-end', (ctx) => {
+    useAuth().clear()
+    // ctx.redirect = false       // stay on the page, or
+    // ctx.redirect = '/signin'   // go somewhere else (default: loginPath)
+  })
+  // Headers for the mechanism's own session requests (incident reports).
+  nuxtApp.hook('sealcomms:session-headers', (ctx) => {
+    ctx.headers.authorization = `Bearer ${useAuth().token.value}`
+  })
+  // Show notices with your UI library (debounced 3 s by the client).
+  nuxtApp.hook('sealcomms:notify', ({ key, text }) => toast.add({ title: text }))
+  nuxtApp.hook('sealcomms:state', ({ state }) => console.debug('transport', state))
+  // Anything else, including functions: storage adapter, logger, translate...
+  nuxtApp.hook('sealcomms:client-options', (options) => { options.logger = myLogger })
+})
+```
+
+The client is created after all plugins have run, so hooks registered in your plugins are always in place.
+
+## i18n
+
+Message keys are `sealcomms.unavailable`, `.clock`, `.session_ended`, `.state_changed`, `.throttled`, `.file`, `.download_unsupported`, `.generic` and `.close`. They are resolved in this order:
+
+1. With `@nuxtjs/i18n` (or anything that provides `$i18n.t/te`), a key that exists in the current locale is translated:
+   ```json
+   { "sealcomms": { "unavailable": "Serviço temporariamente indisponível." } }
+   ```
+2. Otherwise `messages` from the module options.
+3. Otherwise the English defaults.
+
+The module works the same without `@nuxtjs/i18n`.
+
+## Downloads and the service worker
+
+The script from `@santosalan/sealcomms` is served at `/sealcomms-download-sw.js` (configurable) with these headers:
+- `service-worker-allowed: /__sealcomms-download/`
+- `cache-control: no-cache`
+- `x-content-type-options: nosniff`
+
+After a login, the client registers it with scope `/__sealcomms-download/`. This happens only in a secure context; `localhost` counts. Downloads then stream to disk, and the worker is unregistered when the session ends.
+
+Without the worker, `download()` assembles the file in memory and saves it through a temporary link (`save: false` gives you the `Blob`). The scope is fixed by the shipped script. Requests that reach the server inside it get a plain `404`, never a rendered page.
+
+## SSR notes
+
+- **No crypto or storage on the server.** The client and its keys exist only in the browser. The SSR plugin exposes the same API with `state = 'UNKNOWN'`, `client = null` and `ssr = true`.
+- **Protected requests are never sent from SSR.** A request that the browser would seal (same origin as the API base, not excluded, not a mechanism endpoint) is handled as follows:
+  - With `ssr: 'throw'` (default), it rejects with `SealcommsError('unavailable')`.
+  - With `ssr: 'skip'`, it resolves empty (HTTP 204, `undefined` data).
+- Excluded routes and other origins go through normally, with the request's cookies, through Nitro's event fetch.
+- **Fetch protected data on the client.** Use `useSealcommsFetch`, `useFetch(..., { server: false })`, or `onMounted`. With `ssr: 'skip'` and a plain `useFetch`, the empty SSR result is reused after hydration and not fetched again.
+- The client starts on `app:mounted`, so the first render on the client matches the server (`UNKNOWN`).
+
+## Security notes
+
+- **TLS is still required.** The pinned keys travel with your JavaScript, and an attacker without TLS can replace both the keys and the code.
+- **Pin your signing keys** (current and next). Without pins and outside dev mode, the client stays `UNAVAILABLE` rather than trusting unsigned answers. `dev` is ignored in production builds.
+- **Keep the BFF secret in the server environment.** `NUXT_SEALCOMMS_*` values are private runtime config: they are never sent to the browser or put in the payload. The module warns when a secret is written in `nuxt.config`. Its private config (`bffSecret`, `upstream`) is never placed under `public`.
+- **Forwarded headers:** keep `trustForwardedHeaders` off unless a proxy you control sets these headers and strips the browser's. When it is off, the BFF uses the `Host` header, the connection scheme and the socket address. Your front proxy must also preserve the public `Host`, including a non-default port: the API signs that audience and the browser checks it against `location.host`.
+- **Reverse proxy:** strip `x-sealcomms-*` route headers from browser requests, do not cache `/api/sealcomms/details` or `/api/sealcomms/handshake`, and keep `x-sealcomms-proof` and request bodies out of access logs. The module logs neither.
+- **Storage:** with `bindingStorage: 'auto'`, the binding key is wrapped with a non-extractable AES-GCM key in IndexedDB when possible, and kept beside your token otherwise. This protects copies of storage, not against script running in the page (XSS).
+- **Session end:** on `missing_key`, on a transport key rotation or on logout, the binding, the snapshot and the wrapping key are cleared. Your `sealcomms:session-end` hook should clear your own token too.
+
+## Development
+
+```bash
+npm install
+npm run dev:prepare   # stub build + types
+npm run dev           # playground at http://localhost:3000 (login: any email, password "secret")
+npm test              # vitest: unit, Nuxt runtime (happy-dom) and e2e against the built playground
+npm run test:types
+npm run build         # dist/ via @nuxt/module-builder
+```
+
+The playground's `server/fake/api.ts` is a tiny in-memory Sealcomms API built on `@santosalan/sealcomms/core`. It runs in the same Nitro app at `/fake-api`, and the BFF at `/api` forwards to it with route signatures required. It is demo code with demo keys, not a server implementation.
+
+During development the core package is linked with `file:../sealcomms-js`. To publish, replace that with a version range or `github:Sealcomms/sealcomms-js`.
+
+Points found in the core package while building this module are listed in [CORE-FEEDBACK.md](CORE-FEEDBACK.md).
+
+## License
+
+MIT © Alan Santos. See [LICENSE](LICENSE).
