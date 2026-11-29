@@ -46,7 +46,7 @@ describe('paths', () => {
 
 describe('route classification (SSR guard)', () => {
   const base = new URL('https://app.example.test/api')
-  const c = { base, endpoints: endpointPaths({}), excludedRoutes: ['/public/*', '/api/webhooks/*'] }
+  const c = { base, endpoints: endpointPaths({}), excludedRoutes: ['/public/*', '/api/webhooks/*'], publishedExclusions: ['/api/public/*', '/api/webhooks/*'] }
 
   it('resolves relative targets against the API base like the client', () => {
     expect(resolveTarget('/v1/notes', base).href).toBe('https://app.example.test/api/v1/notes')
@@ -64,6 +64,14 @@ describe('route classification (SSR guard)', () => {
     expect(isProtected(resolveTarget('/public/ping', base), c)).toBe(false)
     expect(isProtected(resolveTarget('/webhooks/stripe', base), c)).toBe(false)
     expect(isProtected(new URL('https://cdn.example.test/x.json'), c)).toBe(false)
+  })
+
+  it('sends plain from the server only when both the local and the build-time published lists match (N7)', () => {
+    const unpublished = { ...c, publishedExclusions: ['/api/webhooks/*'] }
+    expect(isProtected(resolveTarget('/public/ping', base), unpublished)).toBe(true)
+    expect(isProtected(resolveTarget('/public/ping', base), { ...c, publishedExclusions: [] })).toBe(true)
+    expect(isProtected(resolveTarget('/public/ping', base), { ...c, publishedExclusions: undefined })).toBe(true)
+    expect(isProtected(resolveTarget('/v1/notes', base), { ...c, publishedExclusions: ['/api/**'] })).toBe(true)
   })
 
   it('matches path patterns as full paths and relative to the base', () => {

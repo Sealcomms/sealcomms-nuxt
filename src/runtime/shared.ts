@@ -140,6 +140,8 @@ export interface RouteClassifier {
   base: URL
   endpoints: EndpointPaths
   excludedRoutes: readonly string[] | PathPatternList
+  /** Build-time copy of the API's published exclusions (browser-facing path patterns). */
+  publishedExclusions?: readonly string[] | PathPatternList
 }
 
 /** Resolves a request target exactly like the client: relative paths are joined to the API base. */
@@ -148,12 +150,19 @@ export function resolveTarget(input: string, base: URL): URL {
   return new URL(`${base.href.replace(/\/+$/, '')}/${input.replace(/^\/+/, '')}`)
 }
 
-/** True when a request to `url` would be sealed by the browser client. */
+/**
+ * True when a request to `url` may not go out in plain from the server (N7): it targets the API and is
+ * not a mechanism endpoint, unless it matches both the local `excludedRoutes` and the build-time
+ * `publishedExclusions` (full browser path). Without published exclusions nothing on the API is plain.
+ */
 export function isProtected(url: URL, c: RouteClassifier): boolean {
   if (url.origin !== c.base.origin) return false
   const endpointSet = new Set(Object.values(c.endpoints).map(p => resolveTarget(p, c.base).pathname))
   if (endpointSet.has(url.pathname)) return false
-  return !matchesRoute(url.pathname, c.excludedRoutes, c.base.pathname)
+  if (!matchesRoute(url.pathname, c.excludedRoutes, c.base.pathname)) return true
+  const published = c.publishedExclusions ?? []
+  const list = Array.isArray(published) ? pathPatterns(published as readonly string[], 'publishedExclusions') : published as PathPatternList
+  return list.empty || !list.matches(normalizePath(url.pathname))
 }
 
 /** The SealcommsError behind an error thrown by `$sealcommsFetch` (ofetch wraps it), or null. */

@@ -31,6 +31,13 @@ export interface ModuleOptions {
    * Voids the guarantee of spec 2.4: whoever controls the serving process can change the pins.
    */
   allowRuntimePins?: boolean
+  /**
+   * Build-time copy of the API's published exclusions (`published_exclusions`): browser-facing path
+   * patterns, e.g. '/api/public/*'. Server-side (SSR) requests go out in plain only when they match this
+   * list and `excludedRoutes`; in the browser it is an extra condition on the verified list.
+   * Default: SEALCOMMS_PUBLISHED_EXCLUSIONS of the build environment.
+   */
+  publishedExclusions?: string | string[]
   /** Dev mode (unsigned answers without pins). Only ever active in `nuxi dev`. Default: `nuxt.options.dev`. */
   dev?: boolean
   bindingStorage?: BindingStorageOption
@@ -101,6 +108,7 @@ export default defineNuxtModule<ModuleOptions>({
     apiBase: '',
     pinnedSigningKeys: process.env.SEALCOMMS_PINNED_SIGNING_KEYS ?? '',
     allowRuntimePins: false,
+    publishedExclusions: process.env.SEALCOMMS_PUBLISHED_EXCLUSIONS ?? [],
     dev: nuxt.options.dev,
     bindingStorage: 'auto',
     storage: 'local',
@@ -168,21 +176,22 @@ export default defineNuxtModule<ModuleOptions>({
       trustForwardedHeaders: bff.trustForwardedHeaders === true,
       trustedProxies: bff.trustedProxies ?? [],
     }
-    for (const [name, list] of [['handshakeRoutes', options.handshakeRoutes], ['loginRoutes', options.loginRoutes], ['excludedRoutes', options.excludedRoutes]] as const) {
+    for (const [name, list] of [['handshakeRoutes', options.handshakeRoutes], ['loginRoutes', options.loginRoutes], ['excludedRoutes', options.excludedRoutes], ['publishedExclusions', options.publishedExclusions]] as const) {
       const bad = invalidPathPatterns(toList(list))
       if (bad.length) throw new Error(`[sealcomms] ${name} accepts path patterns starting with "/" (* = one segment, ** = any depth): ${bad.join(', ')}`)
     }
     const pins = toList(options.pinnedSigningKeys)
     if (pins.length === 0 && !dev && !nuxt.options._prepare) logger.warn('no pinned signing keys: the client stays unavailable (set sealcomms.pinnedSigningKeys or SEALCOMMS_PINNED_SIGNING_KEYS at build time)')
     if (options.allowRuntimePins === true) logger.warn('allowRuntimePins is on: pins can be changed at start, which voids the BFF-compromise guarantee (spec 2.4)')
+    const published = toList(options.publishedExclusions)
     const pinsTemplate = addTemplate({
       filename: 'sealcomms/pins.mjs',
-      getContents: () => `export const pinnedSigningKeys = ${JSON.stringify(pins)}\nexport const allowRuntimePins = ${options.allowRuntimePins === true}\n`,
+      getContents: () => `export const pinnedSigningKeys = ${JSON.stringify(pins)}\nexport const allowRuntimePins = ${options.allowRuntimePins === true}\nexport const publishedExclusions = ${JSON.stringify(published)}\n`,
     })
     nuxt.options.alias['#sealcomms/pins'] = pinsTemplate.dst
     addTemplate({
       filename: 'sealcomms/pins.d.mts',
-      getContents: () => 'export declare const pinnedSigningKeys: string[]\nexport declare const allowRuntimePins: boolean\n',
+      getContents: () => 'export declare const pinnedSigningKeys: string[]\nexport declare const allowRuntimePins: boolean\nexport declare const publishedExclusions: string[]\n',
     })
 
     const runtimeConfig = nuxt.options.runtimeConfig as Record<string, unknown> & { public: Record<string, unknown> }

@@ -11,7 +11,7 @@ import {
 import { shallowRef } from 'vue'
 import type { SealcommsNuxt, SealcommsSessionEndContext } from './types'
 import { endpointPaths, joinPath, resolveApiBase, toBool, toList, type SealcommsPublicRuntimeConfig } from './shared'
-import { allowRuntimePins, pinnedSigningKeys } from '#sealcomms/pins'
+import { allowRuntimePins, pinnedSigningKeys, publishedExclusions } from '#sealcomms/pins'
 import { defineNuxtPlugin, navigateTo, useRoute, useRuntimeConfig, useState } from '#imports'
 
 interface I18nLike {
@@ -76,6 +76,8 @@ export default defineNuxtPlugin({
         handshakeRoutes: toList(cfg.handshakeRoutes),
         ...(loginRoutes.length ? { loginRoutes } : {}),
         excludedRoutes: toList(cfg.excludedRoutes),
+        // Extra condition on the verified list when a build-time copy is given.
+        ...(publishedExclusions.length ? { publishedExclusions } : {}),
         storage: cfg.storage === 'session' ? window.sessionStorage : window.localStorage,
         storageKey: cfg.storageKey || 'sealcomms.session',
         ...(credentials ? { credentials } : {}),

@@ -7,6 +7,7 @@ export default defineNuxtConfig({
     pinnedSigningKeys: 'BZkvT5A68EHco2bceQMsIRXQL9oaQirvmVUu50I3BZo=',
     handshakeRoutes: ['/v1/auth/login'],
     excludedRoutes: ['/public/*'],
+    publishedExclusions: ['/api/public/*'],
     bindingStorage: 'plain',
     autoStart: false,
     notifyConsole: false,

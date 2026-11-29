@@ -4,6 +4,7 @@ import type { SealcommsClient, SealcommsRequestInit } from '@santosalan/sealcomm
 import { shallowRef } from 'vue'
 import type { SealcommsNuxt } from './types'
 import { endpointPaths, isProtected, pathPatterns, resolveApiBase, resolveTarget, ssrRefusal, toList, type SealcommsPublicRuntimeConfig } from './shared'
+import { publishedExclusions } from '#sealcomms/pins'
 import { defineNuxtPlugin, useRequestEvent, useRequestURL, useRuntimeConfig, useState } from '#imports'
 
 type OfetchCreate = (defaults: object, globals: { fetch: typeof fetch }) => typeof globalThis.$fetch
@@ -22,7 +23,7 @@ export default defineNuxtPlugin({
     const origin = useRequestURL().origin
     const apiBase = resolveApiBase({ apiBase: cfg.apiBase ?? '', bffPrefix: cfg.bffPrefix ?? '/api' }, runtime.app?.baseURL || '/')
     const base = new URL(apiBase, origin)
-    const classifier = { base, endpoints: endpointPaths(cfg.endpoints), excludedRoutes: pathPatterns(toList(cfg.excludedRoutes), 'excludedRoutes') }
+    const classifier = { base, endpoints: endpointPaths(cfg.endpoints), excludedRoutes: pathPatterns(toList(cfg.excludedRoutes), 'excludedRoutes'), publishedExclusions: pathPatterns(publishedExclusions, 'publishedExclusions') }
     const state = useState<SealcommsNuxt['state']['value']>('sealcomms:state', () => 'UNKNOWN')
     const hasSession = useState<boolean>('sealcomms:session', () => false)
 

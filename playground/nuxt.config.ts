@@ -8,6 +8,8 @@ export default defineNuxtConfig({
     pinnedSigningKeys: 'BZkvT5A68EHco2bceQMsIRXQL9oaQirvmVUu50I3BZo=',
     handshakeRoutes: ['/v1/auth/login'],
     excludedRoutes: ['/public/*'],
+    // Build-time copy of what the API publishes (browser-facing paths), needed for plain SSR requests.
+    publishedExclusions: ['/api/public/*'],
     loginPath: '/login',
     bff: {
       upstream: '/fake-api',
