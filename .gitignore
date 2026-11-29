@@ -27,3 +27,6 @@ test-results
 .idea
 .DS_Store
 *.swp
+
+# Lockfile: the core package is a git dependency while private
+package-lock.json

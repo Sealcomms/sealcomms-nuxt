@@ -2,20 +2,20 @@
 // and the server utils. Sealed bodies are forwarded byte for byte; nothing secret is logged.
 import {
   createBffSigner,
-  forwardedFrom,
   forwardRequest,
   mechanismErrorResponse,
   prepareApiHeaders,
   proxyMechanismEndpoint,
   type BffSigner,
+  forwardedFrom,
   type ForwardedInfo,
+  type ForwardedTrust,
   type PrepareResult,
 } from '@santosalan/sealcomms/bff'
+import { isTrusted, parseTrustedProxies } from '@santosalan/sealcomms/core'
 import type { EndpointPaths } from '@santosalan/sealcomms'
 import { endpointPaths, joinPath, matchesRoute } from '../shared'
 
-const BODYLESS = new Set(['GET', 'HEAD'])
-const FORWARDING_HEADERS = ['x-forwarded-host', 'x-forwarded-proto', 'x-forwarded-for', 'x-forwarded-port', 'forwarded', 'x-real-ip']
 const LOCAL_ORIGIN = 'http://sealcomms-upstream.local'
 
 export interface BffSettings {
@@ -24,6 +24,8 @@ export interface BffSettings {
   /** API base URL: absolute, or a path served by the same Nitro app (then `localFetch` is used). */
   upstream: string
   trustForwardedHeaders: boolean
+  /** IPs/CIDRs of this server's own front proxies (comma-separated or list). */
+  trustedProxies?: string | readonly string[]
   endpoints?: Partial<EndpointPaths>
   /** Browser-facing route globs outside the mechanism (same list as the client's `excludedRoutes`). */
   excludedRoutes?: readonly string[]
@@ -85,36 +87,30 @@ export function isLocalUpstream(url: URL): boolean {
   return url.origin === LOCAL_ORIGIN
 }
 
-/** Forwarded host/proto/IP: the front proxy's values when trusted, otherwise the connection's. */
-export function forwardedInfo(request: Request, trusted: boolean, peer: PeerInfo): ForwardedInfo {
-  if (trusted) {
-    const f = forwardedFrom(request)
-    // Lists keep their first entry (13.3).
-    return {
-      ...f,
-      host: f.host?.split(',')[0]?.trim() || peer.host,
-      proto: f.proto?.split(',')[0]?.trim() || peer.proto,
-      for: f.for ?? peer.ip,
-    }
-  }
-  const out: ForwardedInfo = {}
-  if (peer.host) out.host = peer.host
-  if (peer.proto) out.proto = peer.proto
-  if (peer.ip) out.for = peer.ip
-  return out
+/** True when forwarded headers are read for this peer: the option is on and the peer is a listed proxy. */
+export function peerIsTrusted(settings: Pick<BffSettings, 'trustForwardedHeaders' | 'trustedProxies'>, peer: PeerInfo): boolean {
+  if (!settings.trustForwardedHeaders || !peer.ip) return false
+  return isTrusted(peer.ip, parseTrustedProxies(settings.trustedProxies as string[] | string | undefined))
 }
 
-/** Copy of the request without forwarding headers (used when they are not trusted). */
-export function withoutForwardingHeaders(request: Request): Request {
-  const headers = new Headers(request.headers)
-  for (const h of FORWARDING_HEADERS) headers.delete(h)
-  const method = request.method.toUpperCase()
-  const init: RequestInit & { duplex?: 'half' } = { method, headers, redirect: 'manual' }
-  if (!BODYLESS.has(method) && request.body) {
-    init.body = request.body
-    init.duplex = 'half'
-  }
-  return new Request(request.url, init)
+/**
+ * Trust rule of 10.5 / 13.3 for the core helpers. Untrusted peers get the connection's own host and
+ * scheme explicitly (framework URLs may already reflect forwarded headers); the peer is always
+ * appended to `x-forwarded-for`.
+ */
+export function forwardingFor(settings: Pick<BffSettings, 'trustForwardedHeaders' | 'trustedProxies'>, peer: PeerInfo): { trust: ForwardedTrust, forwarded?: ForwardedInfo } {
+  const trust: ForwardedTrust = { trustForwardedHeaders: settings.trustForwardedHeaders, trustedProxies: settings.trustedProxies as string[] | string | undefined, peer: peer.ip }
+  if (peerIsTrusted(settings, peer)) return { trust }
+  const forwarded: ForwardedInfo = {}
+  if (peer.host) forwarded.host = peer.host
+  if (peer.proto) forwarded.proto = peer.proto
+  return { trust, forwarded }
+}
+
+/** The forwarded values the API will see for this request (exposed for diagnostics and tests). */
+export function forwardedInfo(request: Request, settings: Pick<BffSettings, 'trustForwardedHeaders' | 'trustedProxies'>, peer: PeerInfo): ForwardedInfo {
+  const f = forwardingFor(settings, peer)
+  return forwardedFrom(request, f.forwarded, f.trust)
 }
 
 function fetchFor(url: URL, ctx: BffRequestContext): typeof fetch {
@@ -142,6 +138,37 @@ export function isExcluded(settings: Pick<BffSettings, 'excludedRoutes'>, browse
   return globs.length > 0 && matchesRoute(browserPath, globs, browserBase)
 }
 
+const WARN_INTERVAL_MS = 60_000
+const lastWarned = new Map<string, number>()
+
+/** Forgets the throttling state (tests). */
+export function resetWarnings(): void {
+  lastWarned.clear()
+}
+
+/** Logs at most once a minute per kind; never logs secrets, nonces or payloads. */
+export function warnThrottled(kind: string, message: string, log: Pick<Console, 'warn'> = console, now = Date.now()): boolean {
+  const last = lastWarned.get(kind) ?? -Infinity
+  if (now - last < WARN_INTERVAL_MS) return false
+  lastWarned.set(kind, now)
+  log.warn(message)
+  return true
+}
+
+/** Operator hints for BFF faults visible in the answer (the secret itself is never printed). */
+function diagnose(res: Response, signer: BffSigner, log: Pick<Console, 'warn'>): void {
+  const code = res.headers.get('x-sealcomms-error')
+  if (code === 'misconfigured' && !signer.configured) {
+    warnThrottled('misconfigured', `[sealcomms] BFF answered 503 misconfigured: ${signer.problem} (NUXT_SEALCOMMS_BFF_CLIENT_ID / NUXT_SEALCOMMS_BFF_SECRET)`, log)
+  }
+  else if (code === 'route_signature') {
+    warnThrottled('route_signature', '[sealcomms] the API refused a route signature: NUXT_SEALCOMMS_BFF_SECRET must equal SEALCOMMS_BFF_SECRET_<ID> on the API, and the client id must be listed in SEALCOMMS_BFF_CLIENTS', log)
+  }
+  else if (code === 'route_not_allowed') {
+    warnThrottled('route_not_allowed', '[sealcomms] the API refused a BFF route (route_not_allowed): add the browser/API mapping to bff_routes for this client on the API', log)
+  }
+}
+
 function badGateway(): Response {
   return new Response('Bad gateway', { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
 }
@@ -154,31 +181,30 @@ export async function handleBffRequest(settings: BffSettings, ctx: BffRequestCon
     log.error('[sealcomms] BFF upstream is not configured (NUXT_SEALCOMMS_UPSTREAM)')
     return mechanismErrorResponse('misconfigured')
   }
-  const forwarded = forwardedInfo(ctx.request, settings.trustForwardedHeaders, ctx.peer)
-  const request = settings.trustForwardedHeaders ? ctx.request : withoutForwardingHeaders(ctx.request)
+  const { trust, forwarded } = forwardingFor(settings, ctx.peer)
+  const request = ctx.request
   const endpoints = endpointPaths(settings.endpoints)
   const apiPath = joinPath(ctx.apiPath)
   const f = fetchFor(target, ctx)
   try {
     if (apiPath === joinPath(endpoints.details) || apiPath === joinPath(endpoints.handshake)) {
-      return await proxyMechanismEndpoint(request, { apiUrl: target, fetch: f, forwarded })
+      return await proxyMechanismEndpoint(request, { apiUrl: target, fetch: f, forwarded, trust })
     }
     const signer = signerFor(settings)
-    return await forwardRequest(request, {
+    const res = await forwardRequest(request, {
       signer,
       fetch: f,
       forwarded,
+      trust,
       browserPath: ctx.browserPath,
       excluded: apiPath === joinPath(endpoints.clientIncidents) || isExcluded(settings, joinPath(ctx.browserPath), browserBaseOf(ctx.browserPath, ctx.apiPath)),
       target: () => ({ url: target }),
       transformHeaders: async (headers, req) => {
-        if (!settings.trustForwardedHeaders) {
-          for (const h of ['forwarded', 'x-real-ip', 'x-forwarded-port']) headers.delete(h)
-          if (!forwarded.for) headers.delete('x-forwarded-for')
-        }
         await ctx.transformHeaders?.(headers, req, target.href)
       },
     })
+    diagnose(res, signer, log)
+    return res
   }
   catch {
     log.warn(`[sealcomms] BFF could not reach the upstream for ${ctx.request.method.toUpperCase()} ${ctx.browserPath}`)
@@ -196,8 +222,8 @@ export interface SignInput {
 }
 
 /** Route signing for hosts with their own proxy: API headers for one request (10.2, 10.3, 10.5). */
-export function signRequest(settings: Pick<BffSettings, 'clientId' | 'secret' | 'trustForwardedHeaders' | 'excludedRoutes'>, input: SignInput & { excluded?: boolean }): PrepareResult {
-  const request = settings.trustForwardedHeaders ? input.request : withoutForwardingHeaders(input.request)
+export function signRequest(settings: Pick<BffSettings, 'clientId' | 'secret' | 'trustForwardedHeaders' | 'trustedProxies' | 'excludedRoutes'>, input: SignInput & { excluded?: boolean }): PrepareResult {
+  const request = input.request
   return prepareApiHeaders({
     signer: signerFor(settings),
     browserMethod: input.request.method,
@@ -206,7 +232,7 @@ export function signRequest(settings: Pick<BffSettings, 'clientId' | 'secret' | 
     apiUrl: input.apiUrl,
     headers: request.headers,
     body: input.body,
-    forwarded: forwardedInfo(input.request, settings.trustForwardedHeaders, input.peer),
+    forwarded: forwardedInfo(input.request, settings, input.peer),
     excluded: input.excluded,
   })
 }

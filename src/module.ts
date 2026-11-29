@@ -1,12 +1,14 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { addImports, addPlugin, addServerHandler, addServerImports, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
+import { addImports, addPlugin, addServerHandler, addServerImports, addServerPlugin, addTemplate, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 import { defu } from 'defu'
 import type { EndpointPaths, MessageKey } from '@santosalan/sealcomms'
 import {
   DEFAULT_ENDPOINT_PATHS,
   DOWNLOAD_SW_SCOPE,
+  invalidPathPatterns,
   joinPath,
+  toList,
   type BindingStorageOption,
   type SealcommsPrivateRuntimeConfig,
   type SealcommsPublicRuntimeConfig,
@@ -19,8 +21,16 @@ export type { SealcommsPublicRuntimeConfig, SealcommsPrivateRuntimeConfig } from
 export interface ModuleOptions {
   /** Base URL the browser calls. Default: the BFF prefix (same origin). Env: NUXT_PUBLIC_SEALCOMMS_API_BASE. */
   apiBase?: string
-  /** Pinned Ed25519 public keys (comma-separated or list). Env: NUXT_PUBLIC_SEALCOMMS_PINNED_SIGNING_KEYS. */
+  /**
+   * Pinned Ed25519 public keys (comma-separated or list), inlined into the client bundle at build time.
+   * Default: SEALCOMMS_PINNED_SIGNING_KEYS of the build environment. Not changeable at start (spec 2.4).
+   */
   pinnedSigningKeys?: string | string[]
+  /**
+   * Also accept pins from NUXT_PUBLIC_SEALCOMMS_RUNTIME_PINNED_SIGNING_KEYS at start. Default false.
+   * Voids the guarantee of spec 2.4: whoever controls the serving process can change the pins.
+   */
+  allowRuntimePins?: boolean
   /** Dev mode (unsigned answers without pins). Only ever active in `nuxi dev`. Default: `nuxt.options.dev`. */
   dev?: boolean
   bindingStorage?: BindingStorageOption
@@ -57,8 +67,10 @@ export interface ModuleOptions {
     secret?: string
     /** API base URL to forward to. Env: NUXT_SEALCOMMS_UPSTREAM. */
     upstream?: string
-    /** Trust x-forwarded-* from a front proxy. Env: NUXT_SEALCOMMS_TRUST_FORWARDED_HEADERS. Default false. */
+    /** Read x-forwarded-* from trusted proxies. Env: NUXT_SEALCOMMS_TRUST_FORWARDED_HEADERS. Default false. */
     trustForwardedHeaders?: boolean
+    /** IPs/CIDRs of the front proxies allowed to set x-forwarded-*. Env: NUXT_SEALCOMMS_TRUSTED_PROXIES. */
+    trustedProxies?: string | string[]
   }
 }
 
@@ -87,7 +99,8 @@ export default defineNuxtModule<ModuleOptions>({
   },
   defaults: nuxt => ({
     apiBase: '',
-    pinnedSigningKeys: '',
+    pinnedSigningKeys: process.env.SEALCOMMS_PINNED_SIGNING_KEYS ?? '',
+    allowRuntimePins: false,
     dev: nuxt.options.dev,
     bindingStorage: 'auto',
     storage: 'local',
@@ -127,7 +140,7 @@ export default defineNuxtModule<ModuleOptions>({
 
     const publicConfig: SealcommsPublicRuntimeConfig = {
       apiBase: options.apiBase ?? '',
-      pinnedSigningKeys: options.pinnedSigningKeys ?? '',
+      ...(options.allowRuntimePins === true ? { runtimePinnedSigningKeys: '' } : {}),
       dev,
       bindingStorage: options.bindingStorage ?? 'auto',
       storage: options.storage ?? 'local',
@@ -153,7 +166,25 @@ export default defineNuxtModule<ModuleOptions>({
       bffSecret: bff.secret ?? '',
       upstream: bff.upstream ?? '',
       trustForwardedHeaders: bff.trustForwardedHeaders === true,
+      trustedProxies: bff.trustedProxies ?? [],
     }
+    for (const [name, list] of [['handshakeRoutes', options.handshakeRoutes], ['loginRoutes', options.loginRoutes], ['excludedRoutes', options.excludedRoutes]] as const) {
+      const bad = invalidPathPatterns(toList(list))
+      if (bad.length) throw new Error(`[sealcomms] ${name} accepts path patterns starting with "/" (* = one segment, ** = any depth): ${bad.join(', ')}`)
+    }
+    const pins = toList(options.pinnedSigningKeys)
+    if (pins.length === 0 && !dev && !nuxt.options._prepare) logger.warn('no pinned signing keys: the client stays unavailable (set sealcomms.pinnedSigningKeys or SEALCOMMS_PINNED_SIGNING_KEYS at build time)')
+    if (options.allowRuntimePins === true) logger.warn('allowRuntimePins is on: pins can be changed at start, which voids the BFF-compromise guarantee (spec 2.4)')
+    const pinsTemplate = addTemplate({
+      filename: 'sealcomms/pins.mjs',
+      getContents: () => `export const pinnedSigningKeys = ${JSON.stringify(pins)}\nexport const allowRuntimePins = ${options.allowRuntimePins === true}\n`,
+    })
+    nuxt.options.alias['#sealcomms/pins'] = pinsTemplate.dst
+    addTemplate({
+      filename: 'sealcomms/pins.d.mts',
+      getContents: () => 'export declare const pinnedSigningKeys: string[]\nexport declare const allowRuntimePins: boolean\n',
+    })
+
     const runtimeConfig = nuxt.options.runtimeConfig as Record<string, unknown> & { public: Record<string, unknown> }
     runtimeConfig.public.sealcomms = defu(runtimeConfig.public.sealcomms as object | undefined, publicConfig)
     runtimeConfig.sealcomms = defu(runtimeConfig.sealcomms as object | undefined, privateConfig)
@@ -175,6 +206,7 @@ export default defineNuxtModule<ModuleOptions>({
     addServerImports(['useSealcommsSigner', 'signSealcommsRequest', 'forwardSealcommsRequest', 'sealcommsBffSettings', 'sealcommsPeer'].map(name => ({ name, from: serverUtils })))
 
     if (bffEnabled) {
+      addServerPlugin(resolver.resolve('./runtime/server/plugin'))
       addServerHandler({ route: `${prefix}/**`, handler: resolver.resolve('./runtime/server/handler') })
     }
 

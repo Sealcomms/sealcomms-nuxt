@@ -111,6 +111,31 @@ describe('playground', async () => {
     c.destroy()
   })
 
+  it('shows the application only sealed response headers', async () => {
+    const c = client()
+    const token = await login(c)
+    const res = await c.fetch('/v1/me', { headers: { authorization: `Bearer ${token}` } })
+    expect(res.headers.get('x-account-tier')).toBe('demo')
+    expect(res.headers.get('x-wire-only')).toBeNull()
+    c.destroy()
+  })
+
+  it('refuses HEAD on protected routes locally', async () => {
+    const c = client()
+    const token = await login(c)
+    const err = await c.fetch('/v1/notes', { method: 'HEAD', headers: { authorization: `Bearer ${token}` } }).catch(e => e)
+    expect(isSealcommsError(err) && err.code).toBe('unsupported_method')
+    c.destroy()
+  })
+
+  it('is refused by the API for a browser route outside the BFF allowlist', async () => {
+    const c = client()
+    const token = await login(c)
+    const err = await c.fetch('/v1/admin', { headers: { authorization: `Bearer ${token}` } }).catch(e => e)
+    expect(isSealcommsError(err) && err.code).toBe('route_not_allowed')
+    c.destroy()
+  })
+
   it('ignores route headers forged by the browser', async () => {
     const c = client()
     const token = await login(c)

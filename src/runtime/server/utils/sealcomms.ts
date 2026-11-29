@@ -4,7 +4,7 @@ import type { BffSigner, PrepareResult } from '@santosalan/sealcomms/bff'
 import { getRequestHost, getRequestIP, getRequestProtocol, getRequestURL, readRawBody, toWebRequest } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
 import { handleBffRequest, signerFor, signRequest, type BffSettings, type PeerInfo } from '../bff'
-import { endpointPaths, joinPath, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from '../../shared'
+import { endpointPaths, joinPath, toBool, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from '../../shared'
 
 export interface SealcommsBffRequestContext {
   event: H3Event
@@ -31,7 +31,8 @@ export function sealcommsBffSettings(event?: H3Event): BffSettings & { prefix: s
     clientId: String(priv.bffClientId ?? ''),
     secret: String(priv.bffSecret ?? ''),
     upstream: String(priv.upstream ?? ''),
-    trustForwardedHeaders: priv.trustForwardedHeaders === true || String(priv.trustForwardedHeaders) === 'true',
+    trustForwardedHeaders: toBool(priv.trustForwardedHeaders),
+    trustedProxies: toList(priv.trustedProxies),
     endpoints: endpointPaths(pub.endpoints),
     excludedRoutes: toList(pub.excludedRoutes),
   }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SealcommsError } from '@santosalan/sealcomms'
-import { endpointPaths, isProtected, joinPath, matchesRoute, resolveApiBase, resolveTarget, sealcommsErrorOf, ssrRefusal, toBool, toList } from '../src/runtime/shared'
+import { endpointPaths, invalidPathPatterns, isProtected, joinPath, matchesRoute, pathPatterns, resolveApiBase, resolveTarget, sealcommsErrorOf, ssrRefusal, toBool, toList } from '../src/runtime/shared'
 
 describe('environment values', () => {
   it('reads lists from arrays, JSON strings and comma-separated strings', () => {
@@ -66,10 +66,17 @@ describe('route classification (SSR guard)', () => {
     expect(isProtected(new URL('https://cdn.example.test/x.json'), c)).toBe(false)
   })
 
-  it('matches globs as full paths and relative to the base', () => {
+  it('matches path patterns as full paths and relative to the base', () => {
     expect(matchesRoute('/api/public/a', ['/public/*'], '/api')).toBe(true)
     expect(matchesRoute('/api/public/a/', ['/api/public/a'], '/api')).toBe(true)
     expect(matchesRoute('/api/v1/notes', ['/public/*'], '/api')).toBe(false)
+    expect(matchesRoute('/api/public/a/b', ['/public/*'], '/api')).toBe(false)
+    expect(matchesRoute('/api/public/a/b', ['/public/**'], '/api')).toBe(true)
+  })
+
+  it('rejects patterns that are not path patterns', () => {
+    expect(invalidPathPatterns(['/ok/*', 'route.name', 'public/*', '/bad*'])).toEqual(['route.name', 'public/*', '/bad*'])
+    expect(() => pathPatterns(['api.users'])).toThrow()
   })
 })
 

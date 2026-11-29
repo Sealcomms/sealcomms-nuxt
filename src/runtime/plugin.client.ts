@@ -11,6 +11,7 @@ import {
 import { shallowRef } from 'vue'
 import type { SealcommsNuxt, SealcommsSessionEndContext } from './types'
 import { endpointPaths, joinPath, resolveApiBase, toBool, toList, type SealcommsPublicRuntimeConfig } from './shared'
+import { allowRuntimePins, pinnedSigningKeys } from '#sealcomms/pins'
 import { defineNuxtPlugin, navigateTo, useRoute, useRuntimeConfig, useState } from '#imports'
 
 interface I18nLike {
@@ -66,7 +67,9 @@ export default defineNuxtPlugin({
       const credentials = cfg.credentials || undefined
       const options: SealcommsClientOptions = {
         apiBase: resolveApiBase({ apiBase: cfg.apiBase ?? '', bffPrefix: cfg.bffPrefix ?? '/api' }, appBase),
-        pinnedSigningKeys: toList(cfg.pinnedSigningKeys),
+        pinnedSigningKeys,
+        // Run-time pins only with the build-time opt-in, and only when some are set.
+        ...(allowRuntimePins && toList(cfg.runtimePinnedSigningKeys).length ? { allowRuntimePins: true, runtimePinnedSigningKeys: toList(cfg.runtimePinnedSigningKeys) } : {}),
         dev,
         bindingStorage: cfg.bindingStorage || 'auto',
         endpoints: endpointPaths(cfg.endpoints),

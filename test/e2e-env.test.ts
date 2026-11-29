@@ -31,9 +31,19 @@ describe('playground with environment overrides', async () => {
 
   it('maps NUXT_PUBLIC_SEALCOMMS_* into the public runtime config and keeps secrets out of it', async () => {
     const html = await $fetch<string>('/')
-    expect(html).toContain('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
     expect(html).toContain('/signin')
     expect(html).not.toContain('too-short')
     expect(html).not.toContain('WDUgpNKe6Vc7L1D8XquAdTm4Kmpbu5RykBYstldM7Os')
+  })
+
+  it('does not let the environment at start change the pinned keys (spec 2.4)', async () => {
+    const html = await $fetch<string>('/')
+    expect(html).not.toContain('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
+    expect(html).not.toContain('pinnedSigningKeys')
+    const scripts = [...new Set([...html.matchAll(/(?:src|href)="(\/_nuxt\/[^"]+\.js)"/g)].map(m => m[1]!))]
+    expect(scripts.length).toBeGreaterThan(0)
+    const bundle = (await Promise.all(scripts.map(src => $fetch<string>(src, { responseType: 'text' })))).join('\n')
+    expect(bundle).toContain('BZkvT5A68EHco2bceQMsIRXQL9oaQirvmVUu50I3BZo=')
+    expect(bundle).not.toContain('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
   })
 })

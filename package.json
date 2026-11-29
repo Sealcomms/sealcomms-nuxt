@@ -40,18 +40,19 @@
     "node": ">=20.19"
   },
   "scripts": {
-    "prepack": "nuxt-module-build build",
     "build": "nuxt-module-build build",
     "dev": "nuxi dev playground",
     "dev:build": "nuxi build playground",
     "dev:prepare": "nuxt-module-build build --stub && nuxt-module-build prepare && nuxi prepare playground",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p src/runtime/server/tsconfig.json && cd playground && nuxi prepare && vue-tsc --noEmit -p .nuxt/tsconfig.app.json && vue-tsc --noEmit -p .nuxt/tsconfig.server.json"
+    "test:types": "vue-tsc --noEmit && vue-tsc --noEmit -p src/runtime/server/tsconfig.json && cd playground && nuxi prepare && vue-tsc --noEmit -p .nuxt/tsconfig.app.json && vue-tsc --noEmit -p .nuxt/tsconfig.server.json",
+    "prepare": "nuxt-module-build build",
+    "dev:link-core": "npm install --no-save ../sealcomms-js"
   },
   "dependencies": {
     "@nuxt/kit": "^3.12.0 || ^4.0.0",
-    "@santosalan/sealcomms": "file:../sealcomms-js",
+    "@santosalan/sealcomms": "github:Sealcomms/sealcomms-js",
     "defu": "^6.1.4",
     "h3": "^1.12.0"
   },

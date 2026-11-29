@@ -13,6 +13,7 @@ export default defineNuxtPlugin((nuxtApp) => {
       requireRouteSignature: false,
       handshakeRoutes: ['/v1/auth/login'],
       excludedRoutes: ['/public/*'],
+      publishedExclusions: ['/api/public/*'],
     })
   })
   nuxtApp.hook('sealcomms:notify', ({ key }) => {

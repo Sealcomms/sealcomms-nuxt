@@ -10,10 +10,13 @@ import {
   generateKeyPair,
   fromBase64,
   handshakeMessage,
+  exclusionsDigest,
   keyId,
+  matchPattern,
   mechanismErrorBody,
   normalizePath,
   openRequestPayload,
+  paramsString,
   publicKeyFromSecret,
   randomBytes,
   sealBlocks,
@@ -23,6 +26,7 @@ import {
   toBase64,
   toBase64Url,
   toHex,
+  type BffRouteMapping,
   type DownloadDescriptor,
   type ServerErrorCode,
 } from '@santosalan/sealcomms/core'
@@ -37,16 +41,22 @@ export interface FakeApiOptions {
   mount: string
   bffSecrets: Record<string, string>
   requireRouteSignature: boolean
+  /** API-side handshake routes (paths after the mount). */
   handshakeRoutes: string[]
+  /** API-side excluded routes (path patterns after the mount). */
   excludedRoutes: string[]
+  /** Published exclusions: the browser-facing path patterns (signed in the details statement). */
+  publishedExclusions: string[]
+  /** Per-client BFF route allowlist (7.3.1); omit to allow every route. */
+  bffRoutes?: Record<string, BffRouteMapping[]>
 }
 
 type Json = unknown
 interface Ctx { data: Json, sessionId: string | null, query: string }
-type Result = { status?: number, json?: Json } | { file: { name: string, type: string, bytes: Uint8Array } }
+type Result = { status?: number, json?: Json, headers?: Record<string, string>, wireHeaders?: Record<string, string> } | { file: { name: string, type: string, bytes: Uint8Array } }
 
 const handshakes = new Map<string, { secret: Uint8Array, expires: number }>()
-const sessions = new Map<string, { binding: Uint8Array, email: string }>()
+const sessions = new Map<string, { binding: Uint8Array, email: string, bffClient: string | null }>()
 const nonces = new Map<string, number>()
 const notes: Array<{ id: number, text: string }> = [{ id: 1, text: 'Sealed hello from the fake API' }]
 
@@ -69,12 +79,15 @@ function audienceOf(req: Request): string {
   return host.toLowerCase()
 }
 
-function details(audience: string): unknown {
+function details(audience: string, published: string[]): unknown {
   const tpub = publicKeyFromSecret(TRANSPORT_SECRET)
   const kid = keyId(tpub)
   const pub = toBase64(tpub)
   const signedAt = formatTime(now())
   const signingKeyId = keyId(SIGNING_SECRET.subarray(32))
+  const params = { block_size: BLOCK_SIZE, segment_size: BLOCK_SIZE * 4, parallel_segments: 2, window_minutes: 1, nonce_bytes: 24, replay_ttl: 240 }
+  const ps = paramsString(params)
+  const ex = exclusionsDigest(published)
   return {
     sealcomms: {
       version: 'sealcomms-v1',
@@ -84,15 +97,18 @@ function details(audience: string): unknown {
       public_key: pub,
       signing_key_id: signingKeyId,
       signing_keys: [PLAYGROUND_PINNED_KEY],
-      params: { block_size: BLOCK_SIZE, segment_size: BLOCK_SIZE * 4, parallel_segments: 2, window_minutes: 1, nonce_bytes: 24, replay_ttl: 180 },
+      params,
+      excluded_routes: published,
       statement: {
         state: 'secure',
         key_id: kid,
         public_key: pub,
         signed_at: signedAt,
         audience,
+        params: ps,
+        exclusions: ex,
         signing_key_id: signingKeyId,
-        signature: signDetached(detailsMessage('secure', kid, pub, signedAt, audience), SIGNING_SECRET),
+        signature: signDetached(detailsMessage('secure', kid, pub, signedAt, audience, ps, ex), SIGNING_SECRET),
       },
     },
   }
@@ -122,7 +138,13 @@ const routes: Record<string, (ctx: Ctx) => Result> = {
     if (!d.email || d.password !== 'secret') return { status: 422, json: { message: 'Invalid credentials' } }
     return { status: 200, json: { token: toBase64Url(randomBytes(24)), email: d.email } }
   },
-  'GET /v1/me': ctx => ({ json: { email: sessions.get(ctx.sessionId ?? '')?.email ?? null } }),
+  'GET /v1/me': ctx => ({
+    json: { email: sessions.get(ctx.sessionId ?? '')?.email ?? null },
+    // Sealed into the envelope: the only headers the application sees.
+    headers: { 'x-account-tier': 'demo' },
+    // Left on the wire: unauthenticated, never shown to the application.
+    wireHeaders: { 'x-wire-only': 'not-for-the-app' },
+  }),
   'GET /v1/notes': () => ({ json: { data: notes } }),
   'POST /v1/notes': (ctx) => {
     const text = String((ctx.data as { text?: unknown } | null)?.text ?? '').slice(0, 500)
@@ -136,8 +158,8 @@ const routes: Record<string, (ctx: Ctx) => Result> = {
   'POST /sealcomms/incidents': () => ({ json: null }),
 }
 
-function globMatch(path: string, globs: string[]): boolean {
-  return globs.some(g => new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`).test(path))
+function patternMatch(path: string, patterns: string[]): boolean {
+  return patterns.some(p => matchPattern(p, 'path', path) !== null)
 }
 
 export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise<Response> {
@@ -147,10 +169,11 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   const method = req.method.toUpperCase()
   const audience = audienceOf(req)
 
-  if (path === '/sealcomms/details') return json(200, details(audience))
+  if (path === '/sealcomms/details') return json(200, details(audience, opts.publishedExclusions))
   if (path === '/sealcomms/handshake' && method === 'POST') return issueHandshake(audience)
   if (path === '/sealcomms/client-incidents' && method === 'POST') return json(202, {})
-  if (globMatch(path, opts.excludedRoutes)) return json(200, { plain: true, path, server_time: formatTime(now()) })
+  if (patternMatch(path, opts.excludedRoutes)) return json(200, { plain: true, path, server_time: formatTime(now()) })
+  if (method === 'HEAD') return error('unsupported_method')
 
   const ct = (req.headers.get('content-type') ?? '').toLowerCase()
   const proof = req.headers.get('x-sealcomms-proof')
@@ -174,6 +197,7 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   let binding: Uint8Array
   let scope: string
   let sessionId: string | null = null
+  let sessionBffClient: string | null | undefined
   const isHandshake = opts.handshakeRoutes.includes(path)
   if (isHandshake) {
     const id = handshake?.id
@@ -192,6 +216,7 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
     const s = sessionId ? sessions.get(sessionId) : undefined
     if (!s) return error('missing_key')
     binding = s.binding
+    sessionBffClient = s.bffClient
     scope = `s:${sessionId}`
   }
 
@@ -207,6 +232,8 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
     headers: req.headers,
     bffSecrets: opts.bffSecrets,
     requireRouteSignature: opts.requireRouteSignature,
+    ...(opts.bffRoutes ? { bffRoutes: opts.bffRoutes } : {}),
+    ...(sessionBffClient !== undefined ? { sessionBffClient } : {}),
     now: now(),
   })
   if (!route.ok) return error(route.error)
@@ -248,9 +275,9 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   const status = result.status ?? 200
   if (isHandshake && status >= 200 && status < 300) {
     const r = result.json as { token?: string, email?: string }
-    if (r?.token) sessions.set(r.token, { binding, email: r.email ?? '' })
+    if (r?.token) sessions.set(r.token, { binding, email: r.email ?? '', bffClient: route.bffClient })
   }
   // Sealed responses are HTTP 200 on the wire; the host status travels in the envelope (spec 1.2).
-  const sealed = sealResponse(binding, now(), { rid, method: String(env.method), path: String(env.path), status, data: result.json ?? null })
-  return json(200, { response: sealed.payload })
+  const sealed = sealResponse(binding, now(), { rid, method: String(env.method), path: String(env.path), status, headers: result.headers ?? {}, data: result.json ?? null })
+  return json(200, { response: sealed.payload }, result.wireHeaders ?? {})
 }

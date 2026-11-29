@@ -1,5 +1,6 @@
 // Helpers shared by the client plugin, the SSR plugin and the server handlers. No crypto, no storage.
 import { SealcommsError, type EndpointPaths, type MessageKey } from '@santosalan/sealcomms'
+import { isValidPattern, normalizePath, PathPatternList } from '@santosalan/sealcomms/core'
 
 export const DOWNLOAD_SW_SCOPE = '/__sealcomms-download/'
 
@@ -16,8 +17,8 @@ export type SsrMode = 'throw' | 'skip'
 export interface SealcommsPublicRuntimeConfig {
   /** Base URL the browser calls. Empty: the BFF prefix under `app.baseURL`. */
   apiBase: string
-  /** Comma-separated base64 Ed25519 public keys (or a list). */
-  pinnedSigningKeys: string | string[]
+  /** Only with `allowRuntimePins` at build time: pins read at start (voids the guarantee of 2.4). */
+  runtimePinnedSigningKeys?: string | string[]
   /** Honoured only in development builds. */
   dev: boolean
   bindingStorage: BindingStorageOption
@@ -49,8 +50,10 @@ export interface SealcommsPrivateRuntimeConfig {
   bffSecret: string
   /** API base URL the BFF forwards to (absolute, or a path served by this Nitro app). */
   upstream: string
-  /** Trust `x-forwarded-*` set by a front proxy instead of using the connection's own values. */
+  /** Read `x-forwarded-*` at all; only from peers listed in `trustedProxies`. */
   trustForwardedHeaders: boolean
+  /** IPs/CIDRs of this server's own front proxies. */
+  trustedProxies: string | string[]
 }
 
 /** Accepts a list, a JSON array string or a comma-separated string (environment values). */
@@ -110,27 +113,33 @@ export function endpointPaths(config: Partial<EndpointPaths> | undefined): Endpo
   return out
 }
 
-/** Same glob semantics as the browser client: `*` matches anything, the rest is literal. */
-export function globToRegExp(glob: string): RegExp {
-  const g = glob.startsWith('/') ? glob : `/${glob}`
-  return new RegExp(`^${g.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')}$`)
+/** Path patterns of 4.6 (`*` one segment, `**` any depth); throws on invalid or non-path patterns. */
+export function pathPatterns(patterns: readonly string[], what = 'route list'): PathPatternList {
+  return new PathPatternList(patterns, what)
 }
 
-export function matchesRoute(pathname: string, globs: readonly string[], basePath: string): boolean {
-  const candidates = [pathname]
+/** Validates a client route list at build time; returns the problems found. */
+export function invalidPathPatterns(patterns: readonly string[]): string[] {
+  return patterns.filter(p => !p.startsWith('/') || !isValidPattern(p))
+}
+
+/** Client semantics for local lists: the full path, or the path relative to the API base path. */
+export function matchesRoute(pathname: string, list: PathPatternList | readonly string[], basePath: string): boolean {
+  const patterns = Array.isArray(list) ? pathPatterns(list as readonly string[]) : list as PathPatternList
+  if (patterns.empty) return false
+  const candidates = [normalizePath(pathname)]
   const base = basePath.replace(/\/+$/, '')
   if (base && (pathname === base || pathname.startsWith(`${base}/`))) {
     const rel = pathname.slice(base.length)
-    candidates.push(rel.startsWith('/') ? rel : `/${rel}`)
+    candidates.push(normalizePath(rel.startsWith('/') ? rel : `/${rel}`))
   }
-  const patterns = globs.map(globToRegExp)
-  return patterns.some(re => candidates.some(c => re.test(c) || re.test(c.replace(/\/+$/, '') || '/')))
+  return candidates.some(c => patterns.matches(c))
 }
 
 export interface RouteClassifier {
   base: URL
   endpoints: EndpointPaths
-  excludedRoutes: readonly string[]
+  excludedRoutes: readonly string[] | PathPatternList
 }
 
 /** Resolves a request target exactly like the client: relative paths are joined to the API base. */

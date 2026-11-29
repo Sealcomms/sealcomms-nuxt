@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { checkRoute, randomBytes, toBase64 } from '@santosalan/sealcomms/core'
-import { browserBaseOf, handleBffRequest, signRequest, upstreamUrl, type BffSettings } from '../src/runtime/server/bff'
+import { browserBaseOf, handleBffRequest, resetWarnings, signRequest, upstreamUrl, type BffSettings } from '../src/runtime/server/bff'
 
 const SECRET = 'a-bff-secret-that-is-long-enough-1234567890'
 const settings: BffSettings = {
@@ -62,7 +62,7 @@ describe('BFF proxy', () => {
       bffSecrets: { web: SECRET },
       now: Date.now() / 1000,
     })
-    expect(check).toEqual({ ok: true })
+    expect(check).toEqual({ ok: true, bffClient: 'web' })
   })
 
   it('signs the JSON carrier and forwards the body byte for byte', async () => {
@@ -85,14 +85,32 @@ describe('BFF proxy', () => {
     expect(h.get('x-real-ip')).toBeNull()
   })
 
-  it('passes the front proxy values through when trusted, first entry only', async () => {
+  const proxied = { 'x-forwarded-host': 'public.example.test:8443, inner', 'x-forwarded-proto': 'https,http', 'x-forwarded-for': '198.51.100.7' }
+
+  it('reads forwarded headers from a trusted proxy, first entry only, and appends the peer', async () => {
     const up = upstream()
-    const req = browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof(), 'x-forwarded-host': 'public.example.test:8443, inner', 'x-forwarded-proto': 'https,http', 'x-forwarded-for': '198.51.100.7' } })
-    await handleBffRequest({ ...settings, trustForwardedHeaders: true }, ctx(req, '/v1/notes', up.fetch))
+    const req = browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof(), ...proxied } })
+    await handleBffRequest({ ...settings, trustForwardedHeaders: true, trustedProxies: '203.0.113.0/24' }, ctx(req, '/v1/notes', up.fetch))
     const h = up.calls[0]!.headers
     expect(h.get('x-forwarded-host')).toBe('public.example.test:8443')
     expect(h.get('x-forwarded-proto')).toBe('https')
-    expect(h.get('x-forwarded-for')).toBe('198.51.100.7')
+    expect(h.get('x-forwarded-for')).toBe('198.51.100.7, 203.0.113.9')
+  })
+
+  it('ignores forwarded headers from a peer that is not a listed proxy', async () => {
+    const up = upstream()
+    const req = browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof(), ...proxied } })
+    await handleBffRequest({ ...settings, trustForwardedHeaders: true, trustedProxies: ['10.0.0.0/8'] }, ctx(req, '/v1/notes', up.fetch))
+    const h = up.calls[0]!.headers
+    expect(h.get('x-forwarded-host')).toBe('app.example.test')
+    expect(h.get('x-forwarded-for')).toBe('203.0.113.9')
+  })
+
+  it('applies the same rule to the details proxy (the audience the API signs)', async () => {
+    const up = upstream(() => new Response('{}', { status: 200 }))
+    await handleBffRequest(settings, ctx(browser('/api/sealcomms/details', { headers: proxied }), '/sealcomms/details', up.fetch))
+    expect(up.calls[0]!.headers.get('x-forwarded-host')).toBe('app.example.test')
+    expect(up.calls[0]!.headers.get('x-forwarded-for')).toBe('203.0.113.9')
   })
 
   it('proxies details and handshake with no-store and the public host, without route headers', async () => {
@@ -114,6 +132,30 @@ describe('BFF proxy', () => {
     expect(res.headers.get('x-sealcomms-error')).toBe('misconfigured')
     expect(((await res.json()) as { sealcomms_error: { code: string } }).sealcomms_error.code).toBe('misconfigured')
     expect(up.calls).toHaveLength(0)
+  })
+
+  it('logs a throttled warning for 503 misconfigured, without the secret', async () => {
+    const up = upstream()
+    const logger = { warn: vi.fn(), error: vi.fn() }
+    resetWarnings()
+    const bad = { ...settings, clientId: 'logged', secret: 'short-secret-value' }
+    for (let i = 0; i < 3; i++) {
+      await handleBffRequest(bad, ctx(browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof() } }), '/v1/notes', up.fetch, { logger }))
+    }
+    expect(logger.warn).toHaveBeenCalledTimes(1)
+    const text = String(logger.warn.mock.calls[0]![0])
+    expect(text).toContain('misconfigured')
+    expect(text).toContain('NUXT_SEALCOMMS_BFF_SECRET')
+    expect(text).not.toContain('short-secret-value')
+  })
+
+  it('hints at the secret when the API refuses the route signature', async () => {
+    const up = upstream(() => new Response('{"sealcomms_error":{"code":"route_signature","server_time":"2026-11-29T12:00:00Z"}}', { status: 403, headers: { 'x-sealcomms-error': 'route_signature' } }))
+    const logger = { warn: vi.fn(), error: vi.fn() }
+    const res = await handleBffRequest(settings, ctx(browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof() } }), '/v1/notes', up.fetch, { logger }))
+    expect(res.status).toBe(403)
+    expect(String(logger.warn.mock.calls[0]![0])).toContain('SEALCOMMS_BFF_SECRET_<ID>')
+    expect(JSON.stringify(logger.warn.mock.calls)).not.toContain(SECRET)
   })
 
   it('still forwards plain requests (no sealed carrier) without a secret and without route headers', async () => {
