@@ -14,10 +14,12 @@ It works with Nuxt 3 (≥ 3.12) and Nuxt 4.
 **1. Add the module.** While the repositories are private, install from GitHub. You need SSH access to both repositories, because the module depends on `github:Sealcomms/sealcomms-js`. npm clones both and builds them on install (`prepare` script); `dist/` is not committed.
 
 ```bash
-npm install github:Sealcomms/sealcomms-nuxt#v1.0.0-beta.2
+npm install github:Sealcomms/sealcomms-nuxt#<full commit sha of v1.0.0-beta.3>
 ```
 
-Always install a **tag or a commit SHA**, never a branch: the module itself depends on the immutable tag `github:Sealcomms/sealcomms-js#v1.0.0-beta.2`, and a moving reference would change the code (and the pins check) under you. Switch to the npm versions once they are published.
+Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#fedf0d03c2f0a25efe7ee84a0202ccb7f1a4228e` (the commit of the core's `v1.0.0-beta.3`). A moving reference would change the code, and the pin checks, under you.
+
+**Updating:** take the release tag, resolve it to its commit with `git rev-parse <tag>^{commit}` in a clone, review the diff, and put the new SHA in your `package.json`. This module's own dependency on the core is updated the same way. Once both packages are published with provenance, switch to exact registry versions and check them with `npm audit signatures`.
 
 ### Install from local checkouts
 
@@ -38,8 +40,8 @@ Then depend on the tarballs, with an override so the module uses the same core t
 ```json
 {
   "dependencies": {
-    "@santosalan/sealcomms": "file:vendor/santosalan-sealcomms-1.0.0-beta.2.tgz",
-    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.2.tgz"
+    "@santosalan/sealcomms": "file:vendor/santosalan-sealcomms-1.0.0-beta.3.tgz",
+    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.3.tgz"
   },
   "overrides": {
     "@santosalan/sealcomms": "$@santosalan/sealcomms"
@@ -172,8 +174,9 @@ For every request under the prefix, the built-in route does the following:
    - Otherwise the connection's own `Host` header and scheme are used, and any browser-sent chain is dropped.
    - The socket peer is always appended to `x-forwarded-for`. The same rule applies to the details and handshake proxy, so a browser cannot choose the audience the API signs.
 4. **Proxies details and handshake with `no-store`.**
-5. **Fails closed.** A sealed request without a valid secret gets `503 misconfigured`, and an undecodable sealed carrier gets `400 invalid_payload`. The BFF answers both itself.
-6. **Leaves excluded routes alone.** It never looks for a nonce on excluded routes, so plain multipart uploads to them keep working.
+5. **Refuses oversized routes.** The BFF handler answers `414 route_too_long` itself. This guard exists only under the BFF prefix: the module installs no global 414 guard, so your pages and other server routes are not affected.
+6. **Fails closed.** A sealed request without a valid secret gets `503 misconfigured`, and an undecodable sealed carrier gets `400 invalid_payload`. The BFF answers both itself.
+7. **Leaves excluded routes alone.** It never looks for a nonce on excluded routes, so plain multipart uploads to them keep working.
 
 The query string is kept. Answers are passed through unchanged, including `x-sealcomms-envelope` and `x-sealcomms-error`. The BFF never opens or logs payloads.
 
@@ -280,13 +283,18 @@ Application statuses, such as 4xx bodies of your API, behave as usual: they are 
 
 ### Request bodies
 
-Objects (ofetch, axios) are sent as JSON and arrive in the envelope `data`. Bodies with another content type are sent as **raw sealed bodies** carrying their media type (spec 9.3): `URLSearchParams`, form-urlencoded strings, `text/csv`, plain strings and binary. Your API receives them with their original content type. `FormData` without files keeps its fields as `data`; with files it becomes the multipart carrier. Field names `__proto__`, `constructor` and `prototype` are refused locally with `forbidden_field`.
+Objects (ofetch, axios) are sent as JSON and arrive in the envelope `data`. Form bodies also arrive as `data`: `URLSearchParams`, form-urlencoded strings (what axios makes of `URLSearchParams`) and `FormData` without files are parsed with the bracket grammar (`tags[]`, `a[b]`). `FormData` with files becomes the multipart carrier.
+
+Only explicit non-JSON, non-form types (`text/plain`, `text/csv`, `application/octet-stream`, …) and `Blob`/`ArrayBuffer` values are sent as **raw sealed bodies** with their media type (spec 9.3). A string without a content type is sent as `data` only if it is strict JSON. Otherwise it is refused locally with `invalid_body`, as is a declared JSON string that does not parse; set a `content-type` to send text. Field names `__proto__`, `constructor` and `prototype` are refused locally with `forbidden_field`.
 
 Local refusals (no request is sent) include:
 - `unsupported_method` (HEAD on protected routes);
 - `route_too_long` and `invalid_query` (limits of the route and query grammar);
 - `exclusion_not_published`;
-- `forbidden_field`.
+- `forbidden_field`;
+- `invalid_body` (untyped non-JSON string, invalid JSON string, form names outside the grammar).
+
+They all reject with a `SealcommsError`; the body and field codes use the message key `sealcomms.generic`. Each is notified through `sealcomms:notify` (debounced) and passes unchanged through the axios adapter.
 
 Use `sealcommsErrorOf(e)?.code` to tell them apart.
 
@@ -395,7 +403,7 @@ npm run build         # dist/ via @nuxt/module-builder
 
 The playground's `server/fake/api.ts` is a tiny in-memory Sealcomms API built on `@santosalan/sealcomms/core`. It runs in the same Nitro app at `/fake-api`, and the BFF at `/api` forwards to it with route signatures required. It is demo code with demo keys, not a server implementation.
 
-The core package is a git dependency pinned to a tag (`github:Sealcomms/sealcomms-js#v1.0.0-beta.2`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
+The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#fedf0d03c2f0a25efe7ee84a0202ccb7f1a4228e`, its `v1.0.0-beta.3`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
 
 Points found in the core package while building this module are listed in [CORE-FEEDBACK.md](CORE-FEEDBACK.md).
 
