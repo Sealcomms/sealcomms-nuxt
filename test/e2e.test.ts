@@ -208,6 +208,16 @@ describe('playground', async () => {
     expect(m?.[1]).toMatch(/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/)
   })
 
+  it('never lets the SSR marker reach the API', async () => {
+    const html = await $fetch<string>('/ssr')
+    expect(html).toContain('data-testid="marker">no<')
+  })
+
+  it('strips the marker from requests to routes other than the BFF', async () => {
+    const body = await $fetch<{ internal_marker: boolean }>('/fake-api/public/ping', { headers: { 'x-sealcomms-nuxt-internal': 'a'.repeat(64) } })
+    expect(body.internal_marker).toBe(false)
+  })
+
   it('ignores an internal SSR marker forged by a browser', async () => {
     const res = await fetch('/api/public/ping', { headers: { 'x-sealcomms-nuxt-internal': 'f'.repeat(64), 'x-forwarded-for': '6.6.6.6' } })
     const body = (await res.json()) as { forwarded_for: string | null }

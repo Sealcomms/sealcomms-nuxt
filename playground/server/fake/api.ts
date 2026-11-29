@@ -177,7 +177,7 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   if (path === '/sealcomms/client-incidents' && method === 'POST') return json(202, {})
   if (patternMatch(path, opts.excludedRoutes)) {
     // The client address the API would use for rate limits (only meaningful behind trusted proxies).
-    return json(200, { plain: true, path, forwarded_for: req.headers.get('x-forwarded-for'), server_time: formatTime(now()) })
+    return json(200, { plain: true, path, forwarded_for: req.headers.get('x-forwarded-for'), internal_marker: req.headers.has('x-sealcomms-nuxt-internal'), server_time: formatTime(now()) })
   }
   if (method === 'HEAD') return error('unsupported_method')
 
