@@ -1,6 +1,25 @@
 # Feedback on `@santosalan/sealcomms` (sealcomms-js)
 
-Gaps found while building the Nuxt module on the JavaScript package (spec draft 1.2.0). None of them blocks the module; each entry lists the workaround used here.
+Gaps found while building the Nuxt module on the JavaScript package. None of them blocks the module; each entry lists the workaround used here.
+
+Status with `sealcomms-js` for spec draft 1.3.0:
+
+| Item | Status |
+| --- | --- |
+| 4 | Resolved: `/core` exports `PathPatternList`, `compilePattern`, `matchPattern` and `isValidPattern`, and the module now uses them. |
+| 5 | Resolved: `forwardedFrom` / `forwardRequest` / `proxyMechanismEndpoint` take a `trust` option, and the module passes `trustForwardedHeaders`, `trustedProxies` and the socket peer. |
+| 7 | Partly resolved: `segmentBounds` and `checkManifest` exist, but the details and handshake answers are still assembled by hand. |
+| 1, 2, 3, 6, 8 | Open. |
+
+New in 1.3.0:
+
+## 9. Relative-path exclusions are matched only locally
+
+The client matches published `excluded_routes` against the full browser path only. The local list is matched against both the full path and the path relative to `apiBase`. A host that writes `excludedRoutes: ['/public/*']` behind the BFF prefix `/api` therefore has to ask the API to publish `/api/public/*`. The API sees `/public/*` under its own mount, so the two lists are written differently.
+
+**Workaround:** documented in the README (troubleshooting, `exclusion_not_published`) and shown in the playground (`publishedExclusions: ['/api/public/*']`).
+
+**Suggestion:** say in NOTES 2.5 that published exclusions are browser-facing paths, and give an example of an API behind a BFF prefix.
 
 ## 1. The shipped service worker script has a fixed scope
 
