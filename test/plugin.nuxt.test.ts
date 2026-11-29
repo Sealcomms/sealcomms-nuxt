@@ -1,7 +1,7 @@
 // Client plugin in a Nuxt runtime (happy-dom): state, sealed $fetch, hooks, i18n and session end.
 import { describe, expect, it } from 'vitest'
 import { useNuxtApp, useRoute } from '#imports'
-import { useSealcomms, sealcommsErrorOf } from '#imports'
+import { useSealcomms, useSealcommsFetch, sealcommsErrorOf } from '#imports'
 
 const events = () => (globalThis as unknown as { __sealcommsTestEvents: { notices: string[], ended: string[], headersAsked: number } }).__sealcommsTestEvents
 
@@ -60,6 +60,13 @@ describe('client plugin', () => {
   it('passes excluded routes through in plain', async () => {
     const s = useSealcomms()
     expect(await s.$fetch('/public/ping')).toMatchObject({ plain: true })
+  })
+
+  it('useSealcommsFetch runs on the client over the sealed $fetch', async () => {
+    const { data, error } = await useSealcommsFetch<{ plain: boolean }>('/public/ping')
+    await new Promise(r => setTimeout(r, 20))
+    expect(error.value).toBeFalsy()
+    expect(data.value).toMatchObject({ plain: true })
   })
 
   it('logout runs the session-end flow', async () => {
