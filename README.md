@@ -14,10 +14,10 @@ It works with Nuxt 3 (≥ 3.12) and Nuxt 4.
 **1. Add the module.** While the repositories are private, install from GitHub. You need SSH access to both repositories, because the module depends on `github:Sealcomms/sealcomms-js`. npm clones both and builds them on install (`prepare` script); `dist/` is not committed.
 
 ```bash
-npm install github:Sealcomms/sealcomms-nuxt#<full commit sha of v1.0.0-beta.3>
+npm install github:Sealcomms/sealcomms-nuxt#<full commit sha of v1.0.0-beta.4>
 ```
 
-Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#fedf0d03c2f0a25efe7ee84a0202ccb7f1a4228e` (the commit of the core's `v1.0.0-beta.3`). A moving reference would change the code, and the pin checks, under you.
+Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#37b85e8841aae20a42381fc95c9869dca3961a8d` (the commit of the core's `v1.0.0-beta.4`). A moving reference would change the code, and the pin checks, under you.
 
 **Updating:** take the release tag, resolve it to its commit with `git rev-parse <tag>^{commit}` in a clone, review the diff, and put the new SHA in your `package.json`. This module's own dependency on the core is updated the same way. Once both packages are published with provenance, switch to exact registry versions and check them with `npm audit signatures`.
 
@@ -40,8 +40,8 @@ Then depend on the tarballs, with an override so the module uses the same core t
 ```json
 {
   "dependencies": {
-    "@santosalan/sealcomms": "file:vendor/santosalan-sealcomms-1.0.0-beta.3.tgz",
-    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.3.tgz"
+    "@santosalan/sealcomms": "file:vendor/santosalan-sealcomms-1.0.0-beta.4.tgz",
+    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.4.tgz"
   },
   "overrides": {
     "@santosalan/sealcomms": "$@santosalan/sealcomms"
@@ -66,7 +66,11 @@ export default defineNuxtConfig({
 })
 ```
 
-Route lists take path patterns that start with `/`: `*` matches one segment and `**` any number of segments. Invalid patterns fail the build. Also set `publishedExclusions` to a build-time copy of what the API publishes as excluded (`published_exclusions`, browser-facing paths such as `/api/public/*`); without it nothing on the API is sent in plain from SSR. The pins can also come from `SEALCOMMS_PINNED_SIGNING_KEYS` in the **build** environment. They cannot be changed when the server starts (see Security).
+Route lists take path patterns that start with `/`: `*` matches one segment and `**` any number of segments. Invalid patterns fail the build.
+
+**Every list is relative to the URL path of the API base** (spec 4.7). This covers `excludedRoutes`, `handshakeRoutes`, `loginRoutes` and `publishedExclusions`. With the default base `/api`, write `/public/*`, never `/api/public/*`. A path outside the base never matches, so it is never sent in plain. The build warns about patterns that start with the base path.
+
+Also set `publishedExclusions` to a build-time copy of what the API publishes as excluded (`published_exclusions`, written relative to the API mount: e.g. `/public/*` for `/api/public/*`). Without it, nothing on the API is sent in plain from SSR. Browser and SSR decide with the same `sealcomms-js` rule, so the two can't disagree. The pins can also come from `SEALCOMMS_PINNED_SIGNING_KEYS` in the **build** environment. They cannot be changed when the server starts (see Security).
 
 **2. Set the server environment.** Example `.env`:
 
@@ -97,7 +101,7 @@ Every option is in `runtimeConfig`, so it can be overridden at run time with the
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NUXT_PUBLIC_SEALCOMMS_API_BASE` | BFF prefix (`/api`) | Base URL the browser calls. Set an absolute URL to call an API directly, without the BFF. |
-| `SEALCOMMS_PUBLISHED_EXCLUSIONS` | — | **Build time only.** Copy of the API's published exclusions (browser-facing path patterns, comma-separated); the `publishedExclusions` option wins. |
+| `SEALCOMMS_PUBLISHED_EXCLUSIONS` | — | **Build time only.** Copy of the API's published exclusions, relative to the API base (e.g. `/public/*`), comma-separated; the `publishedExclusions` option wins. |
 | `SEALCOMMS_PINNED_SIGNING_KEYS` | — | **Build time only** (read by `nuxi build`, inlined into the bundle). Comma-separated base64 Ed25519 public keys; the `pinnedSigningKeys` option wins. Without pins the client stays `UNAVAILABLE`, except in dev mode. |
 | `NUXT_PUBLIC_SEALCOMMS_RUNTIME_PINNED_SIGNING_KEYS` | — | Pins read at start. Only exists when `allowRuntimePins: true` was set at build time, and gives up the guarantee of spec 2.4 (see Security). |
 | `NUXT_PUBLIC_SEALCOMMS_DEV` | `true` under `nuxi dev`, else `false` | Accept unsigned answers when nothing is pinned. Always off in production builds, whatever the value. |
@@ -155,7 +159,7 @@ sealcomms: {
 }
 ```
 
-Route lists use the paths the browser calls. You can write them relative to the API base (`/v1/auth/login`) or as full paths (`/api/v1/auth/login`).
+Route lists are relative to the API base path: `/v1/auth/login`, not `/api/v1/auth/login` (spec 4.7).
 
 ## How the BFF works
 
@@ -182,7 +186,7 @@ The query string is kept. Answers are passed through unchanged, including `x-sea
 
 Answers reach the browser with their wire headers (cookies keep working). The browser client shows the application **only** the headers sealed inside the envelope, never wire headers.
 
-The API must list the BFF: `SEALCOMMS_BFF_CLIENTS=web`, `SEALCOMMS_BFF_SECRET_WEB=<same secret>`. It must also trust the Nitro host as a proxy (`SEALCOMMS_TRUSTED_PROXIES`). With `SEALCOMMS_REQUIRE_ROUTE_SIGNATURE=true`, only the BFF can reach protected routes.
+The API must list the BFF: `SEALCOMMS_BFF_CLIENTS=web`, `SEALCOMMS_BFF_SECRET_WEB=<same secret>`. It must also list the Nuxt server in `SEALCOMMS_TRUSTED_PROXIES`, both as BFF and for SSR requests, which carry the browser user's address in `x-forwarded-for`. Otherwise the API keys every user on the Nuxt server's address. With `SEALCOMMS_REQUIRE_ROUTE_SIGNATURE=true`, only the BFF can reach protected routes.
 
 ### Route allowlist on the API (`bff_routes`)
 
@@ -209,7 +213,8 @@ A `{name}` placeholder must capture the same segment on both sides. Add the sess
 | `400 route_signature` from the API, warning about `SEALCOMMS_BFF_SECRET_<ID>` | The secret is valid but different from the API's `SEALCOMMS_BFF_SECRET_<ID>`, or the id is not in `SEALCOMMS_BFF_CLIENTS`. Also check the clocks (NTP): the signature covers the minute. |
 | `403 route_not_allowed` | The browser/API pair is missing from `bff_routes` for this client on the API. |
 | `details_signature` / client stays `UNAVAILABLE` | Pins in the bundle do not match the API signing key, or the public host differs from what the API signs (`trustedProxies`, front proxy `Host`). Rebuild after changing pins. |
-| `exclusion_not_published` | A route is in the client's `excludedRoutes` but not in what the API publishes as excluded (`published_exclusions`), or not in the build-time `publishedExclusions`; all must list it. |
+| `exclusion_not_published` | A route is in the client's `excludedRoutes` but not in what the API publishes as excluded (`published_exclusions`), or not in the build-time `publishedExclusions`; all must list it, relative to the API base (`/public/*`, not `/api/public/*`). |
+| Browser refuses a route that SSR fetched in plain (or the other way round) | Not possible any more: both use the same rule. Check that no list repeats the base path; the build warns about it. |
 | All users rate-limited together | Nuxt behind a reverse proxy without `trustForwardedHeaders` + `trustedProxies`: the API sees only the proxy's IP. |
 
 ### Adding authentication on the way
@@ -369,6 +374,9 @@ Without the worker, `download()` assembles the file in memory and saves it throu
 - **Nothing on the API goes out in plain from SSR unless it is excluded on both sides (N7).** A server-side request to the API origin is sent in plain only when its path matches the local `excludedRoutes` **and** the build-time `publishedExclusions`. Mechanism endpoints are the only other exception. Every other request to the API origin is handled as follows:
   - With `ssr: 'throw'` (default), it rejects with `SealcommsError('unavailable')`.
   - With `ssr: 'skip'`, it resolves empty (HTTP 204, `undefined` data).
+- **SSR requests carry the user's address (F4).** Plain SSR requests to the API send the browser user's address in `x-forwarded-for`, per section 10. That address is the socket peer of the Nuxt server, or the chain of a trusted front proxy (`trustForwardedHeaders` + `trustedProxies`). Host and scheme follow the same rule.
+  - With the built-in BFF, the request stays inside the server process. A random per-process marker tells the BFF to keep these values, and a browser cannot forge it.
+  - The Nuxt server must be in the API's `SEALCOMMS_TRUSTED_PROXIES`, or the API ignores the header.
 - Routes allowed by that rule, and other origins, go through normally, with the request's cookies, through Nitro's event fetch. In the browser the client additionally requires the route in the verified `excluded_routes` of the details answer (and, when set, in `publishedExclusions`).
 - **Fetch protected data on the client.** Use `useSealcommsFetch`, `useFetch(..., { server: false })`, or `onMounted`. With `ssr: 'skip'` and a plain `useFetch`, the empty SSR result is reused after hydration and not fetched again.
 - The client starts on `app:mounted`, so the first render on the client matches the server (`UNKNOWN`).
@@ -403,7 +411,7 @@ npm run build         # dist/ via @nuxt/module-builder
 
 The playground's `server/fake/api.ts` is a tiny in-memory Sealcomms API built on `@santosalan/sealcomms/core`. It runs in the same Nitro app at `/fake-api`, and the BFF at `/api` forwards to it with route signatures required. It is demo code with demo keys, not a server implementation.
 
-The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#fedf0d03c2f0a25efe7ee84a0202ccb7f1a4228e`, its `v1.0.0-beta.3`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
+The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#37b85e8841aae20a42381fc95c9869dca3961a8d`, its `v1.0.0-beta.4`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
 
 Points found in the core package while building this module are listed in [CORE-FEEDBACK.md](CORE-FEEDBACK.md).
 
