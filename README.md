@@ -205,6 +205,10 @@ The API accepts a BFF-signed request only if the pair (browser route, API route)
 
 A `{name}` placeholder must capture the same segment on both sides. Add the session incident endpoint (`/sealcomms/incidents`) too, or the client's reports are refused. The playground's `server/routes/fake-api/[...path].ts` shows the same list for the fake API.
 
+### Remapped exclusions
+
+Exclusions are decided on the browser side, relative to the API base. If your BFF (built-in route, `forwardSealcommsRequest` or your own proxy) maps an excluded browser path to a *different* API path, the client sends plain a request that the API then treats as protected and refuses (`plain_body` / `missing_proof`). An example is `/public/hook` in the browser forwarded to `/v2/hooks/in`. Keep excluded routes at the same base-relative path on both sides, or make the API exclude, and publish, the path it actually receives.
+
 ### Troubleshooting
 
 | Symptom | Cause |
@@ -375,7 +379,12 @@ Without the worker, `download()` assembles the file in memory and saves it throu
   - With `ssr: 'throw'` (default), it rejects with `SealcommsError('unavailable')`.
   - With `ssr: 'skip'`, it resolves empty (HTTP 204, `undefined` data).
 - **SSR requests carry the user's address (F4).** Plain SSR requests to the API send the browser user's address in `x-forwarded-for`, per section 10. That address is the socket peer of the Nuxt server, or the chain of a trusted front proxy (`trustForwardedHeaders` + `trustedProxies`). Host and scheme follow the same rule.
-  - With the built-in BFF, the request stays inside the server process. A random per-process marker tells the BFF to keep these values, and a browser cannot forge it.
+  - With the built-in BFF, the request stays inside the server process. A single-use marker (`x-sealcomms-nuxt-internal`) tells the BFF to keep these values:
+    - it is a random nonce registered in-process for this one request and bound to the exact forwarding values it vouches for;
+    - it expires after 10 s and is consumed on first use;
+    - it is stripped before anything goes upstream, and a Nitro `request` hook removes it from every route other than the BFF.
+
+    A copied or leaked marker is therefore worthless.
   - The Nuxt server must be in the API's `SEALCOMMS_TRUSTED_PROXIES`, or the API ignores the header.
 - Routes allowed by that rule, and other origins, go through normally, with the request's cookies, through Nitro's event fetch. In the browser the client additionally requires the route in the verified `excluded_routes` of the details answer (and, when set, in `publishedExclusions`).
 - **Fetch protected data on the client.** Use `useSealcommsFetch`, `useFetch(..., { server: false })`, or `onMounted`. With `ssr: 'skip'` and a plain `useFetch`, the empty SSR result is reused after hydration and not fetched again.

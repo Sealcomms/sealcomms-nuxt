@@ -1,6 +1,6 @@
 {
   "name": "@santosalan/sealcomms-nuxt",
-  "version": "1.0.0-beta.4",
+  "version": "1.0.0-beta.5",
   "description": "Nuxt module for Sealcomms (sealcomms-v1): sealed browser client, BFF proxy and download service worker.",
   "license": "MIT",
   "author": "Alan Santos",
