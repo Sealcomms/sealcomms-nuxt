@@ -18,6 +18,13 @@ interface I18nLike {
   te: (key: string) => boolean
 }
 
+type OfetchCreate = (defaults: object, globals: { fetch: typeof fetch }) => typeof globalThis.$fetch
+
+// ofetch instance over a fetch-compatible function; no retries (the client retries per the spec).
+function sealedOfetch(f: (input: RequestInfo | URL, init?: SealcommsRequestInit) => Promise<Response>): typeof globalThis.$fetch {
+  return ($fetch.create as unknown as OfetchCreate)({ retry: 0 }, { fetch: f as typeof fetch })
+}
+
 export default defineNuxtPlugin({
   name: 'sealcomms:client',
   setup(nuxtApp) {
@@ -132,7 +139,7 @@ export default defineNuxtPlugin({
       hasSession,
       ssr: false,
       fetch: secureFetch,
-      $fetch: $fetch.create({ retry: 0 }, { fetch: secureFetch as typeof fetch }),
+      $fetch: sealedOfetch(secureFetch),
       async download(input, init, options = {}) {
         const c = await start()
         const result = await c.download(input, init ?? {}, { serviceWorker: options.serviceWorker })

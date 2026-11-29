@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { SealcommsError } from '@santosalan/sealcomms'
+import { endpointPaths, isProtected, joinPath, matchesRoute, resolveApiBase, resolveTarget, sealcommsErrorOf, ssrRefusal, toBool, toList } from '../src/runtime/shared'
+
+describe('environment values', () => {
+  it('reads lists from arrays, JSON strings and comma-separated strings', () => {
+    expect(toList(['/a', ' /b ', ''])).toEqual(['/a', '/b'])
+    expect(toList('/v1/auth/login, /v1/auth/password/reset')).toEqual(['/v1/auth/login', '/v1/auth/password/reset'])
+    expect(toList('["/x","/y"]')).toEqual(['/x', '/y'])
+    expect(toList('[broken')).toEqual([])
+    expect(toList(undefined)).toEqual([])
+    expect(toList('')).toEqual([])
+  })
+
+  it('reads booleans', () => {
+    expect(toBool('true')).toBe(true)
+    expect(toBool('0')).toBe(false)
+    expect(toBool('nonsense', true)).toBe(true)
+    expect(toBool(undefined)).toBe(false)
+  })
+})
+
+describe('paths', () => {
+  it('joins paths', () => {
+    expect(joinPath('/', '/api')).toBe('/api')
+    expect(joinPath('/app/', 'api/')).toBe('/app/api')
+    expect(joinPath('')).toBe('/')
+  })
+
+  it('defaults the API base to the BFF prefix under the app base URL', () => {
+    expect(resolveApiBase({ apiBase: '', bffPrefix: '/api' })).toBe('/api')
+    expect(resolveApiBase({ apiBase: '', bffPrefix: '/bff' }, '/app/')).toBe('/app/bff')
+    expect(resolveApiBase({ apiBase: 'https://api.example.com/v1', bffPrefix: '/api' }, '/app/')).toBe('https://api.example.com/v1')
+    expect(resolveApiBase({ apiBase: '/custom', bffPrefix: '/api' }, '/app/')).toBe('/custom')
+  })
+
+  it('fills endpoint defaults', () => {
+    expect(endpointPaths({ details: '/x/details', handshake: '' })).toEqual({
+      details: '/x/details',
+      handshake: '/sealcomms/handshake',
+      clientIncidents: '/sealcomms/client-incidents',
+      incidents: '/sealcomms/incidents',
+    })
+  })
+})
+
+describe('route classification (SSR guard)', () => {
+  const base = new URL('https://app.example.test/api')
+  const c = { base, endpoints: endpointPaths({}), excludedRoutes: ['/public/*', '/api/webhooks/*'] }
+
+  it('resolves relative targets against the API base like the client', () => {
+    expect(resolveTarget('/v1/notes', base).href).toBe('https://app.example.test/api/v1/notes')
+    expect(resolveTarget('v1/notes?x=1', base).href).toBe('https://app.example.test/api/v1/notes?x=1')
+    expect(resolveTarget('https://other.test/x', base).href).toBe('https://other.test/x')
+  })
+
+  it('treats API routes as protected', () => {
+    expect(isProtected(resolveTarget('/v1/notes', base), c)).toBe(true)
+    expect(isProtected(resolveTarget('/sealcomms/incidents', base), c)).toBe(false)
+  })
+
+  it('leaves mechanism endpoints, excluded routes and other origins alone', () => {
+    expect(isProtected(resolveTarget('/sealcomms/details', base), c)).toBe(false)
+    expect(isProtected(resolveTarget('/public/ping', base), c)).toBe(false)
+    expect(isProtected(resolveTarget('/webhooks/stripe', base), c)).toBe(false)
+    expect(isProtected(new URL('https://cdn.example.test/x.json'), c)).toBe(false)
+  })
+
+  it('matches globs as full paths and relative to the base', () => {
+    expect(matchesRoute('/api/public/a', ['/public/*'], '/api')).toBe(true)
+    expect(matchesRoute('/api/public/a/', ['/api/public/a'], '/api')).toBe(true)
+    expect(matchesRoute('/api/v1/notes', ['/public/*'], '/api')).toBe(false)
+  })
+})
+
+describe('errors', () => {
+  it('unwraps SealcommsError from ofetch errors', () => {
+    const inner = new SealcommsError('missing_key')
+    const wrapped = Object.assign(new Error('[GET] "/v1/notes": <no response>'), { cause: inner })
+    expect(sealcommsErrorOf(wrapped)).toBe(inner)
+    expect(sealcommsErrorOf(new Error('x'))).toBeNull()
+    expect(sealcommsErrorOf(null)).toBeNull()
+  })
+
+  it('refuses SSR requests with an unavailable error', () => {
+    const e = ssrRefusal('/api/v1/notes')
+    expect(e.code).toBe('unavailable')
+    expect(e.messageKey).toBe('sealcomms.unavailable')
+  })
+})

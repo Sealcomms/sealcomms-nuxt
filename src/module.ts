@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { addImports, addPlugin, addServerHandler, addServerImports, addTypeTemplate, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
+import { addImports, addPlugin, addServerHandler, addServerImports, createResolver, defineNuxtModule, useLogger } from '@nuxt/kit'
 import { defu } from 'defu'
 import type { EndpointPaths, MessageKey } from '@santosalan/sealcomms'
 import {
@@ -121,7 +121,7 @@ export default defineNuxtModule<ModuleOptions>({
       logger.warn('`sealcomms.dev` is ignored in production builds')
       dev = false
     }
-    if (bff.secret && !nuxt.options.dev) {
+    if (bff.secret && !nuxt.options.dev && !nuxt.options._prepare && !process.env.VITEST) {
       logger.warn('the BFF secret is set in nuxt.config; prefer NUXT_SEALCOMMS_BFF_SECRET in the environment')
     }
 
@@ -202,38 +202,5 @@ export default defineNuxtModule<ModuleOptions>({
         addServerHandler({ route: `${DOWNLOAD_SW_SCOPE}**`, handler: resolver.resolve('./runtime/server/download-fallback') })
       }
     }
-
-    addTypeTemplate({
-      filename: 'types/sealcomms.d.ts',
-      getContents: () => `import type { SealcommsHooks } from ${JSON.stringify(resolver.resolve('./runtime/types'))}
-import type { H3Event } from 'h3'
-
-interface SealcommsBffRequestContext {
-  event: H3Event
-  /** Headers of the API request; add authentication here (never log them). */
-  headers: Headers
-  request: Request
-  apiUrl: string
-}
-
-declare module '#app' {
-  interface RuntimeNuxtHooks extends SealcommsHooks {}
-}
-
-declare module 'nitropack' {
-  interface NitroRuntimeHooks {
-    'sealcomms:bff:request': (ctx: SealcommsBffRequestContext) => void | Promise<void>
-  }
-}
-
-declare module 'nitropack/types' {
-  interface NitroRuntimeHooks {
-    'sealcomms:bff:request': (ctx: SealcommsBffRequestContext) => void | Promise<void>
-  }
-}
-
-export {}
-`,
-    }, { nitro: true, nuxt: true })
   },
 })

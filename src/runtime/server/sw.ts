@@ -1,5 +1,5 @@
 // Serves the download service worker script (9.6) with the scope header it needs.
-import { defineEventHandler, setResponseHeaders } from '#imports'
+import { defineEventHandler, setResponseHeaders } from 'h3'
 // @ts-expect-error virtual module registered by the module
 import script from '#sealcomms-download-sw'
 import { DOWNLOAD_SW_SCOPE } from '../shared'

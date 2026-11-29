@@ -11,7 +11,6 @@ import type {
   SessionEndReason,
   TransportState,
 } from '@santosalan/sealcomms'
-import type { $Fetch } from 'ofetch'
 
 export interface SealcommsDownloadOptions {
   /** Use the download service worker when registered. Default true. */
@@ -32,7 +31,7 @@ export interface SealcommsNuxt {
   /** fetch-compatible sealed fetch. */
   fetch: SecureFetch
   /** ofetch instance (`$fetch` API) over the sealed fetch. */
-  $fetch: $Fetch
+  $fetch: typeof globalThis.$fetch
   download: (input: string | URL, init?: SealcommsRequestInit, options?: SealcommsDownloadOptions) => Promise<DownloadResult>
   /** Ends the mechanism session (binding, snapshot, wrapping key) and runs the session-end flow. */
   logout: () => Promise<void>
@@ -58,4 +57,8 @@ export interface SealcommsHooks {
   'sealcomms:session-end': (ctx: SealcommsSessionEndContext) => void | Promise<void>
   /** Headers for the mechanism's own session requests (incident reports), e.g. the bearer token. */
   'sealcomms:session-headers': (ctx: { headers: Record<string, string> }) => void | Promise<void>
+}
+
+declare module 'nuxt/app' {
+  interface RuntimeNuxtHooks extends SealcommsHooks {}
 }

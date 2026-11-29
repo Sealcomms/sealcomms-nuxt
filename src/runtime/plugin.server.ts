@@ -6,6 +6,13 @@ import type { SealcommsNuxt } from './types'
 import { endpointPaths, isProtected, resolveApiBase, resolveTarget, ssrRefusal, toList, type SealcommsPublicRuntimeConfig } from './shared'
 import { defineNuxtPlugin, useRequestEvent, useRequestURL, useRuntimeConfig, useState } from '#imports'
 
+type OfetchCreate = (defaults: object, globals: { fetch: typeof fetch }) => typeof globalThis.$fetch
+
+// ofetch instance over a fetch-compatible function; no retries (the client retries per the spec).
+function sealedOfetch(f: (input: RequestInfo | URL, init?: SealcommsRequestInit) => Promise<Response>): typeof globalThis.$fetch {
+  return ($fetch.create as unknown as OfetchCreate)({ retry: 0 }, { fetch: f as typeof fetch })
+}
+
 export default defineNuxtPlugin({
   name: 'sealcomms:server',
   setup() {
@@ -38,7 +45,7 @@ export default defineNuxtPlugin({
         ? JSON.stringify(body)
         : body as BodyInit | null | undefined
       const target = url.origin === origin ? url.pathname + url.search : url.href
-      const f = (event?.fetch ?? globalThis.fetch) as typeof fetch
+      const f = ((event as { fetch?: typeof fetch } | undefined)?.fetch ?? globalThis.fetch) as typeof fetch
       return f(target, { ...rest, body: plainBody })
     }
 
@@ -48,7 +55,7 @@ export default defineNuxtPlugin({
       hasSession,
       ssr: true,
       fetch: ssrFetch,
-      $fetch: $fetch.create({ retry: 0 }, { fetch: ssrFetch as typeof fetch }),
+      $fetch: sealedOfetch(ssrFetch),
       download: async input => Promise.reject(ssrRefusal(String(input))),
       logout: async () => undefined,
       start: async () => null,

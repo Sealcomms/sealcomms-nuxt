@@ -155,7 +155,7 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   const ct = (req.headers.get('content-type') ?? '').toLowerCase()
   const proof = req.headers.get('x-sealcomms-proof')
   let payload: unknown
-  let handshake: { id?: unknown, public_key?: unknown } | null = null
+  let handshake = null as { id?: unknown, public_key?: unknown } | null
   if (proof !== null) payload = proof
   else if (ct.includes('application/json')) {
     let body: unknown

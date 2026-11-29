@@ -1,5 +1,5 @@
 // Requests in the download scope that reach the server mean the worker is not active: never render a page.
-import { defineEventHandler, setResponseHeaders, setResponseStatus } from '#imports'
+import { defineEventHandler, setResponseHeaders, setResponseStatus } from 'h3'
 
 export default defineEventHandler((event) => {
   setResponseStatus(event, 404)

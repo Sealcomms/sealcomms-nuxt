@@ -1,9 +1,25 @@
 // Server utils auto-imported in Nitro: for hosts that keep their own proxy, or add routes of their own.
 import type { H3Event } from 'h3'
 import type { BffSigner, PrepareResult } from '@santosalan/sealcomms/bff'
-import { getRequestHost, getRequestIP, getRequestProtocol, readRawBody, toWebRequest, getRequestURL, useNitroApp, useRuntimeConfig } from '#imports'
+import { getRequestHost, getRequestIP, getRequestProtocol, getRequestURL, readRawBody, toWebRequest } from 'h3'
+import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
 import { handleBffRequest, signerFor, signRequest, type BffSettings, type PeerInfo } from '../bff'
 import { endpointPaths, joinPath, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from '../../shared'
+
+export interface SealcommsBffRequestContext {
+  event: H3Event
+  /** Headers of the API request; add authentication here (never log them). */
+  headers: Headers
+  request: Request
+  apiUrl: string
+}
+
+declare module 'nitropack/types' {
+  interface NitroRuntimeHooks {
+    /** Before the BFF calls the API: adjust the API request headers. */
+    'sealcomms:bff:request': (ctx: SealcommsBffRequestContext) => void | Promise<void>
+  }
+}
 
 export function sealcommsBffSettings(event?: H3Event): BffSettings & { prefix: string, enabled: boolean } {
   const config = useRuntimeConfig(event)

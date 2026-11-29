@@ -1,4 +1,5 @@
 {
-  "extends": "./.nuxt/tsconfig.json",
-  "exclude": ["dist", "node_modules", "playground", "test/fixtures"]
+  "extends": "./.nuxt/tsconfig.app.json",
+  "include": ["./src/**/*", "./test/**/*"],
+  "exclude": ["./src/runtime/server/**/*", "./test/fixtures/**/*", "./test/plugin.nuxt.test.ts", "./dist", "./node_modules"]
 }

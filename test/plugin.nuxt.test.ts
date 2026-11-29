@@ -1,0 +1,73 @@
+// Client plugin in a Nuxt runtime (happy-dom): state, sealed $fetch, hooks, i18n and session end.
+import { describe, expect, it } from 'vitest'
+import { useNuxtApp, useRoute } from '#imports'
+import { useSealcomms, sealcommsErrorOf } from '#imports'
+
+const events = () => (globalThis as unknown as { __sealcommsTestEvents: { notices: string[], ended: string[], headersAsked: number } }).__sealcommsTestEvents
+
+describe('client plugin', () => {
+  it('provides the integration and starts in UNKNOWN', () => {
+    const s = useSealcomms()
+    expect(s.ssr).toBe(false)
+    expect(['UNKNOWN', 'SECURE']).toContain(s.state.value)
+    expect(useNuxtApp().$sealcommsFetch).toBe(s.$fetch)
+  })
+
+  it('starts the client after the host hooks and reaches SECURE', async () => {
+    const s = useSealcomms()
+    const c = await s.start()
+    expect(c).not.toBeNull()
+    expect(s.client.value).toBe(c)
+    expect(s.state.value).toBe('SECURE')
+    expect(s.hasSession.value).toBe(false)
+  })
+
+  it('logs in and sends sealed requests through $fetch', async () => {
+    const s = useSealcomms()
+    const login = await s.$fetch<{ token: string }>('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
+    expect(typeof login.token).toBe('string')
+    expect(s.hasSession.value).toBe(true)
+    const notes = await s.$fetch<{ data: unknown[] }>('/v1/notes', { headers: { authorization: `Bearer ${login.token}` }, query: { page: 1 } })
+    expect(notes.data.length).toBeGreaterThan(0)
+    const raw = await s.fetch('/v1/notes', { method: 'POST', headers: { 'authorization': `Bearer ${login.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ text: 'n' }) })
+    expect(raw.status).toBe(201)
+  })
+
+  it('uses the host i18n first, then module messages, then English', () => {
+    const s = useSealcomms()
+    expect(s.translate('sealcomms.unavailable')).toBe('Serviço indisponível')
+    expect(s.translate('sealcomms.generic')).toBe('Custom generic text')
+    expect(s.translate('sealcomms.close')).toBe('Close')
+  })
+
+  it('ends the session on missing_key: hook, notice and redirect to the login page', async () => {
+    const s = useSealcomms()
+    const err = await s.$fetch('/v1/notes', { headers: { authorization: 'Bearer unknown-token' } }).catch(e => e)
+    expect(sealcommsErrorOf(err)?.code).toBe('missing_key')
+    expect(s.hasSession.value).toBe(false)
+    expect(events().ended).toContain('session_ended')
+    expect(events().notices).toContain('sealcomms.session_ended')
+    await new Promise(r => setTimeout(r, 50))
+    expect(useRoute().path).toBe('/login')
+  })
+
+  it('refuses protected requests without a session', async () => {
+    const s = useSealcomms()
+    const err = await s.$fetch('/v1/notes').catch(e => e)
+    expect(sealcommsErrorOf(err)?.code).toBe('missing_key')
+  })
+
+  it('passes excluded routes through in plain', async () => {
+    const s = useSealcomms()
+    expect(await s.$fetch('/public/ping')).toMatchObject({ plain: true })
+  })
+
+  it('logout runs the session-end flow', async () => {
+    const s = useSealcomms()
+    await s.$fetch('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
+    expect(s.hasSession.value).toBe(true)
+    await s.logout()
+    expect(s.hasSession.value).toBe(false)
+    expect(events().ended).toContain('logout')
+  })
+})
