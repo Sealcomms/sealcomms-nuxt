@@ -1,8 +1,9 @@
 // Server utils auto-imported in Nitro: for hosts that keep their own proxy, or add routes of their own.
 import type { H3Event } from 'h3'
-import type { BffSigner, PrepareResult } from '@santosalan/sealcomms/bff'
+import type { BffSigner, ForwardedInfo, PrepareResult } from '@santosalan/sealcomms/bff'
 import { getRequestHost, getRequestIP, getRequestProtocol, getRequestURL, readRawBody, toWebRequest } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
+import { INTERNAL_HEADER, isInternalToken } from '../../internal'
 import { handleBffRequest, signerFor, signRequest, type BffSettings, type PeerInfo } from '../bff'
 import { endpointPaths, joinPath, toBool, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from '../../shared'
 
@@ -97,10 +98,33 @@ export async function forwardSealcommsRequest(event: H3Event, options: { apiPath
   const settings = sealcommsBffSettings(event)
   const nitro = useNitroApp()
   const url = getRequestURL(event)
+  let request = toWebRequest(event)
+  let trustedForwarded: ForwardedInfo | undefined
+  if (request.headers.has(INTERNAL_HEADER)) {
+    const internal = isInternalToken(request.headers.get(INTERNAL_HEADER))
+    const headers = new Headers(request.headers)
+    headers.delete(INTERNAL_HEADER)
+    if (internal) {
+      trustedForwarded = {}
+      const f = headers.get('x-forwarded-for')
+      const h = headers.get('x-forwarded-host')
+      const p = headers.get('x-forwarded-proto')
+      if (f) trustedForwarded.for = f
+      if (h) trustedForwarded.host = h
+      if (p) trustedForwarded.proto = p
+    }
+    const init: RequestInit & { duplex?: 'half' } = { method: request.method, headers, redirect: 'manual' }
+    if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
+      init.body = request.body
+      init.duplex = 'half'
+    }
+    request = new Request(request.url, init)
+  }
   return handleBffRequest(
     { ...settings, upstream: options.upstream ?? settings.upstream },
     {
-      request: toWebRequest(event),
+      request,
+      ...(trustedForwarded ? { trustedForwarded } : {}),
       apiPath: options.apiPath,
       browserPath: url.pathname,
       peer: sealcommsPeer(event),

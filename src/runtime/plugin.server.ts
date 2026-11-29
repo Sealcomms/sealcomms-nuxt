@@ -3,7 +3,9 @@
 import type { SealcommsClient, SealcommsRequestInit } from '@santosalan/sealcomms'
 import { shallowRef } from 'vue'
 import type { SealcommsNuxt } from './types'
-import { endpointPaths, isProtected, pathPatterns, resolveApiBase, resolveTarget, ssrRefusal, toList, type SealcommsPublicRuntimeConfig } from './shared'
+import { endpointPaths, isProtected, resolveApiBase, resolveTarget, ssrRefusal, toBool, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from './shared'
+import { forwardedFrom, type ForwardedInfo } from '@santosalan/sealcomms/bff'
+import { INTERNAL_HEADER, internalToken } from './internal'
 import { publishedExclusions } from '#sealcomms/pins'
 import { defineNuxtPlugin, useRequestEvent, useRequestURL, useRuntimeConfig, useState } from '#imports'
 
@@ -23,7 +25,23 @@ export default defineNuxtPlugin({
     const origin = useRequestURL().origin
     const apiBase = resolveApiBase({ apiBase: cfg.apiBase ?? '', bffPrefix: cfg.bffPrefix ?? '/api' }, runtime.app?.baseURL || '/')
     const base = new URL(apiBase, origin)
-    const classifier = { base, endpoints: endpointPaths(cfg.endpoints), excludedRoutes: pathPatterns(toList(cfg.excludedRoutes), 'excludedRoutes'), publishedExclusions: pathPatterns(publishedExclusions, 'publishedExclusions') }
+    const classifier = { base, endpoints: endpointPaths(cfg.endpoints), excludedRoutes: toList(cfg.excludedRoutes), publishedExclusions }
+    const priv = ((runtime as Record<string, unknown>).sealcomms ?? {}) as Partial<SealcommsPrivateRuntimeConfig>
+
+    // The browser user as the API must see it (F4, section 10): the socket peer of this server, or the
+    // chain of a trusted front proxy. Host and scheme follow the same trust rule.
+    let user: ForwardedInfo | null = null
+    const userForwarding = (): ForwardedInfo => {
+      if (user) return user
+      const req = (event as { node?: { req?: unknown } } | undefined)?.node?.req as { headers?: Record<string, string | string[] | undefined>, socket?: { remoteAddress?: string, encrypted?: boolean } } | undefined
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req?.headers ?? {})) if (typeof v === 'string') headers.set(k, v)
+      const host = headers.get('host') ?? new URL(origin).host
+      const incoming = new Request(`${req?.socket?.encrypted ? 'https' : 'http'}://${host}/`, { headers })
+      user = forwardedFrom(incoming, {}, { trustForwardedHeaders: toBool(priv.trustForwardedHeaders), trustedProxies: toList(priv.trustedProxies), peer: req?.socket?.remoteAddress })
+      return user
+    }
+
     const state = useState<SealcommsNuxt['state']['value']>('sealcomms:state', () => 'UNKNOWN')
     const hasSession = useState<boolean>('sealcomms:session', () => false)
 
@@ -45,9 +63,21 @@ export default defineNuxtPlugin({
         && !(body instanceof URLSearchParams) && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body) && !(body instanceof ReadableStream)
         ? JSON.stringify(body)
         : body as BodyInit | null | undefined
-      const target = url.origin === origin ? url.pathname + url.search : url.href
+      const local = url.origin === origin
+      const target = local ? url.pathname + url.search : url.href
+      const headers = new Headers(rest.headers as HeadersInit | undefined)
+      if (url.origin === base.origin) {
+        const f = userForwarding()
+        for (const h of ['x-forwarded-for', 'x-forwarded-host', 'x-forwarded-proto', 'forwarded', 'x-real-ip']) headers.delete(h)
+        if (f.for) headers.set('x-forwarded-for', f.for)
+        if (f.host) headers.set('x-forwarded-host', f.host)
+        if (f.proto) headers.set('x-forwarded-proto', f.proto)
+        // Same-process BFF: lets it take these values instead of its own (empty) peer.
+        if (local) headers.set(INTERNAL_HEADER, internalToken())
+      }
       const f = ((event as { fetch?: typeof fetch } | undefined)?.fetch ?? globalThis.fetch) as typeof fetch
-      return f(target, { ...rest, body: plainBody })
+      // A plain object: Nitro's event fetch spreads init.headers, which drops a Headers instance.
+      return f(target, { ...rest, headers: Object.fromEntries(headers.entries()), body: plainBody })
     }
 
     const api: SealcommsNuxt = {

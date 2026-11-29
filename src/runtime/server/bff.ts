@@ -45,6 +45,8 @@ export interface BffRequestContext {
   /** Full path the browser called, e.g. `/api/v1/notes` (no query). */
   browserPath: string
   peer: PeerInfo
+  /** Forwarding values already established for the user (same-process SSR request). */
+  trustedForwarded?: ForwardedInfo
   fetch?: typeof fetch
   /** Same-app fetch for relative upstreams. */
   localFetch?: (path: string, init: RequestInit) => Promise<Response>
@@ -181,7 +183,7 @@ export async function handleBffRequest(settings: BffSettings, ctx: BffRequestCon
     log.error('[sealcomms] BFF upstream is not configured (NUXT_SEALCOMMS_UPSTREAM)')
     return mechanismErrorResponse('misconfigured')
   }
-  const { trust, forwarded } = forwardingFor(settings, ctx.peer)
+  const { trust, forwarded } = ctx.trustedForwarded ? { trust: {} as ForwardedTrust, forwarded: ctx.trustedForwarded } : forwardingFor(settings, ctx.peer)
   const request = ctx.request
   const endpoints = endpointPaths(settings.endpoints)
   const apiPath = joinPath(ctx.apiPath)
