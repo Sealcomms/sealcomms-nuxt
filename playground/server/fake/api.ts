@@ -46,7 +46,7 @@ export interface FakeApiOptions {
   handshakeRoutes: string[]
   /** API-side excluded routes (path patterns after the mount). */
   excludedRoutes: string[]
-  /** Published exclusions: the browser-facing path patterns (signed in the details statement). */
+  /** Published exclusions, relative to the mount (signed in the details statement). */
   publishedExclusions: string[]
   /** Per-client BFF route allowlist (7.3.1); omit to allow every route. */
   bffRoutes?: Record<string, BffRouteMapping[]>
@@ -175,7 +175,10 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   if (path === '/sealcomms/details') return json(200, details(audience, opts.publishedExclusions))
   if (path === '/sealcomms/handshake' && method === 'POST') return issueHandshake(audience)
   if (path === '/sealcomms/client-incidents' && method === 'POST') return json(202, {})
-  if (patternMatch(path, opts.excludedRoutes)) return json(200, { plain: true, path, server_time: formatTime(now()) })
+  if (patternMatch(path, opts.excludedRoutes)) {
+    // The client address the API would use for rate limits (only meaningful behind trusted proxies).
+    return json(200, { plain: true, path, forwarded_for: req.headers.get('x-forwarded-for'), server_time: formatTime(now()) })
+  }
   if (method === 'HEAD') return error('unsupported_method')
 
   const ct = (req.headers.get('content-type') ?? '').toLowerCase()

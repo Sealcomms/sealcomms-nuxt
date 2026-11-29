@@ -202,6 +202,18 @@ describe('playground', async () => {
     expect(html).not.toContain('sent (unexpected)')
   })
 
+  it('forwards the user address on plain SSR requests (F4)', async () => {
+    const html = await $fetch<string>('/ssr')
+    const m = /data-testid="forwarded">([^<]*)</.exec(html)
+    expect(m?.[1]).toMatch(/^(127\.0\.0\.1|::1|::ffff:127\.0\.0\.1)$/)
+  })
+
+  it('ignores an internal SSR marker forged by a browser', async () => {
+    const res = await fetch('/api/public/ping', { headers: { 'x-sealcomms-nuxt-internal': 'f'.repeat(64), 'x-forwarded-for': '6.6.6.6' } })
+    const body = (await res.json()) as { forwarded_for: string | null }
+    expect(body.forwarded_for).not.toContain('6.6.6.6')
+  })
+
   it('renders pages with the transport state unknown on the server', async () => {
     const html = await $fetch<string>('/')
     expect(html).toContain('data-testid="state">UNKNOWN')

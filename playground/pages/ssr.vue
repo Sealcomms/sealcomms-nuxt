@@ -3,6 +3,7 @@
     <h2>SSR guard</h2>
     <p>Protected request during SSR: <code data-testid="protected">{{ protectedResult }}</code></p>
     <p>Excluded request during SSR: <code data-testid="excluded">{{ excludedResult }}</code></p>
+    <p>User address the API saw: <code data-testid="forwarded">{{ forwardedFor }}</code></p>
   </div>
 </template>
 
@@ -18,8 +19,7 @@ const { data: protectedResult } = await useAsyncData('ssr-protected', async () =
     return err ? `refused: ${err.code}` : 'failed'
   }
 })
-const { data: excludedResult } = await useAsyncData('ssr-excluded', async () => {
-  const res = await useSealcomms().$fetch<{ plain: boolean, path: string }>('/public/ping')
-  return res.plain ? `plain ${res.path}` : 'unexpected'
-})
+const { data: excluded } = await useAsyncData('ssr-excluded', () => useSealcomms().$fetch<{ plain: boolean, path: string, forwarded_for: string | null }>('/public/ping'))
+const excludedResult = computed(() => (excluded.value?.plain ? `plain ${excluded.value.path}` : 'unexpected'))
+const forwardedFor = computed(() => excluded.value?.forwarded_for ?? 'none')
 </script>

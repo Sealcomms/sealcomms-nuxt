@@ -7,8 +7,8 @@ export default defineEventHandler(event => handleFakeApi(toWebRequest(event), {
   requireRouteSignature: true,
   handshakeRoutes: ['/v1/auth/login'],
   excludedRoutes: ['/public/*'],
-  // Browser-facing paths: the BFF prefix /api is what the browser sees.
-  publishedExclusions: ['/api/public/*'],
+  // Relative to the API mount (spec 4.7), like the other server lists.
+  publishedExclusions: ['/public/*'],
   // Every browser route the BFF may sign, with the API route it must map to (7.3.1).
   bffRoutes: {
     playground: [
