@@ -52,7 +52,7 @@
   },
   "dependencies": {
     "@nuxt/kit": "^3.12.0 || ^4.0.0",
-    "@santosalan/sealcomms": "github:Sealcomms/sealcomms-js#37b85e8841aae20a42381fc95c9869dca3961a8d",
+    "@santosalan/sealcomms": "github:Sealcomms/sealcomms-js#5189873c481127e888e85aff2a658cee271afdff",
     "defu": "^6.1.4",
     "h3": "^1.12.0"
   },

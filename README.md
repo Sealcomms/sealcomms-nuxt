@@ -17,7 +17,7 @@ It works with Nuxt 3 (≥ 3.12) and Nuxt 4.
 npm install github:Sealcomms/sealcomms-nuxt#<full commit sha of v1.0.0-beta.4>
 ```
 
-Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#37b85e8841aae20a42381fc95c9869dca3961a8d` (the commit of the core's `v1.0.0-beta.4`). A moving reference would change the code, and the pin checks, under you.
+Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#5189873c481127e888e85aff2a658cee271afdff` (the commit of the core's `v1.0.0-beta.4`). A moving reference would change the code, and the pin checks, under you.
 
 **Updating:** take the release tag, resolve it to its commit with `git rev-parse <tag>^{commit}` in a clone, review the diff, and put the new SHA in your `package.json`. This module's own dependency on the core is updated the same way. Once both packages are published with provenance, switch to exact registry versions and check them with `npm audit signatures`.
 
@@ -420,7 +420,7 @@ npm run build         # dist/ via @nuxt/module-builder
 
 The playground's `server/fake/api.ts` is a tiny in-memory Sealcomms API built on `@santosalan/sealcomms/core`. It runs in the same Nitro app at `/fake-api`, and the BFF at `/api` forwards to it with route signatures required. It is demo code with demo keys, not a server implementation.
 
-The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#37b85e8841aae20a42381fc95c9869dca3961a8d`, its `v1.0.0-beta.4`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
+The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#5189873c481127e888e85aff2a658cee271afdff`, its `v1.0.0-beta.4`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
 
 Points found in the core package while building this module are listed in [CORE-FEEDBACK.md](CORE-FEEDBACK.md).
 
