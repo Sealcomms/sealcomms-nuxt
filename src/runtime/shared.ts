@@ -1,6 +1,6 @@
 // Helpers shared by the client plugin, the SSR plugin and the server handlers. No crypto, no storage.
 import { SealcommsError, type EndpointPaths, type MessageKey } from '@santosalan/sealcomms'
-import { isValidPattern, normalizePath, PathPatternList } from '@santosalan/sealcomms/core'
+import { basePathOf, isValidPattern, normalizePath, PathPatternList, plainAllowed, relativeToBase } from '@santosalan/sealcomms/core'
 
 export const DOWNLOAD_SW_SCOPE = '/__sealcomms-download/'
 
@@ -123,25 +123,31 @@ export function invalidPathPatterns(patterns: readonly string[]): string[] {
   return patterns.filter(p => !p.startsWith('/') || !isValidPattern(p))
 }
 
-/** Client semantics for local lists: the full path, or the path relative to the API base path. */
+/**
+ * Client semantics of 4.7 for local lists: patterns are relative to the base path. The base is stripped
+ * on a segment boundary; a path outside the base never matches.
+ */
 export function matchesRoute(pathname: string, list: PathPatternList | readonly string[], basePath: string): boolean {
   const patterns = Array.isArray(list) ? pathPatterns(list as readonly string[]) : list as PathPatternList
   if (patterns.empty) return false
-  const candidates = [normalizePath(pathname)]
-  const base = basePath.replace(/\/+$/, '')
-  if (base && (pathname === base || pathname.startsWith(`${base}/`))) {
-    const rel = pathname.slice(base.length)
-    candidates.push(normalizePath(rel.startsWith('/') ? rel : `/${rel}`))
-  }
-  return candidates.some(c => patterns.matches(c))
+  const rel = relativeToBase(normalizePath(pathname), basePathOf(basePath))
+  return rel !== null && patterns.matches(rel)
+}
+
+/** Patterns that repeat the base path (`/api/public/*` with base `/api`): written in the old absolute form. */
+export function absoluteLookingPatterns(patterns: readonly string[], basePath: string): string[] {
+  const base = basePathOf(basePath)
+  if (base === '') return []
+  return patterns.filter(p => p === base || p.startsWith(`${base}/`))
 }
 
 export interface RouteClassifier {
   base: URL
   endpoints: EndpointPaths
-  excludedRoutes: readonly string[] | PathPatternList
-  /** Build-time copy of the API's published exclusions (browser-facing path patterns). */
-  publishedExclusions?: readonly string[] | PathPatternList
+  /** Relative to the API base path (4.7). */
+  excludedRoutes: readonly string[]
+  /** Build-time copy of the API's published exclusions, relative to the API base path (4.7). */
+  publishedExclusions?: readonly string[]
 }
 
 /** Resolves a request target exactly like the client: relative paths are joined to the API base. */
@@ -152,17 +158,15 @@ export function resolveTarget(input: string, base: URL): URL {
 
 /**
  * True when a request to `url` may not go out in plain from the server (N7): it targets the API and is
- * not a mechanism endpoint, unless it matches both the local `excludedRoutes` and the build-time
- * `publishedExclusions` (full browser path). Without published exclusions nothing on the API is plain.
+ * not a mechanism endpoint, unless `plainAllowed` of sealcomms-js (the browser client's own rule) accepts
+ * it against the local `excludedRoutes` and the build-time `publishedExclusions`, both relative to the
+ * API base path. Without published exclusions nothing on the API is plain.
  */
 export function isProtected(url: URL, c: RouteClassifier): boolean {
   if (url.origin !== c.base.origin) return false
   const endpointSet = new Set(Object.values(c.endpoints).map(p => resolveTarget(p, c.base).pathname))
   if (endpointSet.has(url.pathname)) return false
-  if (!matchesRoute(url.pathname, c.excludedRoutes, c.base.pathname)) return true
-  const published = c.publishedExclusions ?? []
-  const list = Array.isArray(published) ? pathPatterns(published as readonly string[], 'publishedExclusions') : published as PathPatternList
-  return list.empty || !list.matches(normalizePath(url.pathname))
+  return !plainAllowed({ local: c.excludedRoutes, published: c.publishedExclusions ?? [], path: normalizePath(url.pathname), apiBase: c.base })
 }
 
 /** The SealcommsError behind an error thrown by `$sealcommsFetch` (ofetch wraps it), or null. */

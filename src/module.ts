@@ -6,7 +6,9 @@ import type { EndpointPaths, MessageKey } from '@santosalan/sealcomms'
 import {
   DEFAULT_ENDPOINT_PATHS,
   DOWNLOAD_SW_SCOPE,
+  absoluteLookingPatterns,
   invalidPathPatterns,
+  resolveApiBase,
   joinPath,
   toList,
   type BindingStorageOption,
@@ -32,8 +34,8 @@ export interface ModuleOptions {
    */
   allowRuntimePins?: boolean
   /**
-   * Build-time copy of the API's published exclusions (`published_exclusions`): browser-facing path
-   * patterns, e.g. '/api/public/*'. Server-side (SSR) requests go out in plain only when they match this
+   * Build-time copy of the API's published exclusions (`published_exclusions`), relative to the API base
+   * path like every list (spec 4.7), e.g. '/public/*'. Server-side (SSR) requests go out in plain only when they match this
    * list and `excludedRoutes`; in the browser it is an extra condition on the verified list.
    * Default: SEALCOMMS_PUBLISHED_EXCLUSIONS of the build environment.
    */
@@ -179,6 +181,12 @@ export default defineNuxtModule<ModuleOptions>({
     for (const [name, list] of [['handshakeRoutes', options.handshakeRoutes], ['loginRoutes', options.loginRoutes], ['excludedRoutes', options.excludedRoutes], ['publishedExclusions', options.publishedExclusions]] as const) {
       const bad = invalidPathPatterns(toList(list))
       if (bad.length) throw new Error(`[sealcomms] ${name} accepts path patterns starting with "/" (* = one segment, ** = any depth): ${bad.join(', ')}`)
+    }
+    // Lists are relative to the API base path (spec 4.7); warn about the old browser-absolute form.
+    const buildBase = resolveApiBase({ apiBase: options.apiBase ?? '', bffPrefix: prefix }, nuxt.options.app.baseURL || '/')
+    for (const [name, list] of [['handshakeRoutes', options.handshakeRoutes], ['loginRoutes', options.loginRoutes], ['excludedRoutes', options.excludedRoutes], ['publishedExclusions', options.publishedExclusions]] as const) {
+      const odd = absoluteLookingPatterns(toList(list), /^[a-z][a-z0-9+.-]*:/i.test(buildBase) ? new URL(buildBase).pathname : buildBase)
+      if (odd.length) logger.warn(`${name} patterns are relative to the API base path (${buildBase}); these start with it and will not match as intended: ${odd.join(', ')}`)
     }
     const pins = toList(options.pinnedSigningKeys)
     if (pins.length === 0 && !dev && !nuxt.options._prepare) logger.warn('no pinned signing keys: the client stays unavailable (set sealcomms.pinnedSigningKeys or SEALCOMMS_PINNED_SIGNING_KEYS at build time)')

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SealcommsError } from '@santosalan/sealcomms'
-import { endpointPaths, invalidPathPatterns, isProtected, joinPath, matchesRoute, pathPatterns, resolveApiBase, resolveTarget, sealcommsErrorOf, ssrRefusal, toBool, toList } from '../src/runtime/shared'
+import { absoluteLookingPatterns, endpointPaths, invalidPathPatterns, isProtected, joinPath, matchesRoute, pathPatterns, resolveApiBase, resolveTarget, sealcommsErrorOf, ssrRefusal, toBool, toList } from '../src/runtime/shared'
 
 describe('environment values', () => {
   it('reads lists from arrays, JSON strings and comma-separated strings', () => {
@@ -46,7 +46,7 @@ describe('paths', () => {
 
 describe('route classification (SSR guard)', () => {
   const base = new URL('https://app.example.test/api')
-  const c = { base, endpoints: endpointPaths({}), excludedRoutes: ['/public/*', '/api/webhooks/*'], publishedExclusions: ['/api/public/*', '/api/webhooks/*'] }
+  const c = { base, endpoints: endpointPaths({}), excludedRoutes: ['/public/*', '/webhooks/*'], publishedExclusions: ['/public/*', '/webhooks/*'] }
 
   it('resolves relative targets against the API base like the client', () => {
     expect(resolveTarget('/v1/notes', base).href).toBe('https://app.example.test/api/v1/notes')
@@ -67,19 +67,30 @@ describe('route classification (SSR guard)', () => {
   })
 
   it('sends plain from the server only when both the local and the build-time published lists match (N7)', () => {
-    const unpublished = { ...c, publishedExclusions: ['/api/webhooks/*'] }
+    const unpublished = { ...c, publishedExclusions: ['/webhooks/*'] }
     expect(isProtected(resolveTarget('/public/ping', base), unpublished)).toBe(true)
     expect(isProtected(resolveTarget('/public/ping', base), { ...c, publishedExclusions: [] })).toBe(true)
     expect(isProtected(resolveTarget('/public/ping', base), { ...c, publishedExclusions: undefined })).toBe(true)
-    expect(isProtected(resolveTarget('/v1/notes', base), { ...c, publishedExclusions: ['/api/**'] })).toBe(true)
+    expect(isProtected(resolveTarget('/v1/notes', base), { ...c, publishedExclusions: ['/**'] })).toBe(true)
+    // Browser-absolute patterns no longer match (4.7).
+    expect(isProtected(resolveTarget('/public/ping', base), { ...c, excludedRoutes: ['/api/public/*'], publishedExclusions: ['/api/public/*'] })).toBe(true)
+    // A path outside the API base is never plain.
+    expect(isProtected(new URL('https://app.example.test/apix/public/ping'), { ...c, base: new URL('https://app.example.test/api') })).toBe(true)
   })
 
   it('matches path patterns as full paths and relative to the base', () => {
     expect(matchesRoute('/api/public/a', ['/public/*'], '/api')).toBe(true)
-    expect(matchesRoute('/api/public/a/', ['/api/public/a'], '/api')).toBe(true)
+    expect(matchesRoute('/api/public/a/', ['/public/a'], '/api')).toBe(true)
+    expect(matchesRoute('/api/public/a', ['/api/public/a'], '/api')).toBe(false)
+    expect(matchesRoute('/apix/public/a', ['/public/*'], '/api')).toBe(false)
     expect(matchesRoute('/api/v1/notes', ['/public/*'], '/api')).toBe(false)
     expect(matchesRoute('/api/public/a/b', ['/public/*'], '/api')).toBe(false)
     expect(matchesRoute('/api/public/a/b', ['/public/**'], '/api')).toBe(true)
+  })
+
+  it('flags patterns written with the API base path', () => {
+    expect(absoluteLookingPatterns(['/api/public/*', '/public/*', '/api', '/apis/x'], '/api/')).toEqual(['/api/public/*', '/api'])
+    expect(absoluteLookingPatterns(['/public/*'], '/')).toEqual([])
   })
 
   it('rejects patterns that are not path patterns', () => {
