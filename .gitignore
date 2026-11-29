@@ -1,0 +1,29 @@
+# Dependencies
+node_modules
+
+# Build
+dist
+.nuxt
+.output
+.data
+.nitro
+.cache
+
+# Logs
+logs
+*.log
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Coverage and test output
+coverage
+test-results
+
+# Editors and OS
+.vscode
+.idea
+.DS_Store
+*.swp

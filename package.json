@@ -1,0 +1,67 @@
+{
+  "name": "@santosalan/sealcomms-nuxt",
+  "version": "1.0.0",
+  "description": "Nuxt module for Sealcomms (sealcomms-v1): sealed browser client, BFF proxy and download service worker.",
+  "license": "MIT",
+  "author": "Alan Santos",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sealcomms/sealcomms-nuxt.git"
+  },
+  "keywords": [
+    "nuxt",
+    "nuxt-module",
+    "sealcomms",
+    "encryption",
+    "end-to-end",
+    "bff"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/types.d.mts",
+      "import": "./dist/module.mjs"
+    }
+  },
+  "main": "./dist/module.mjs",
+  "typesVersions": {
+    "*": {
+      ".": [
+        "./dist/types.d.mts"
+      ]
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "prepack": "nuxt-module-build build",
+    "build": "nuxt-module-build build",
+    "dev": "nuxi dev playground",
+    "dev:build": "nuxi build playground",
+    "dev:prepare": "nuxt-module-build build --stub && nuxt-module-build prepare && nuxi prepare playground",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:types": "vue-tsc --noEmit && cd playground && vue-tsc --noEmit"
+  },
+  "dependencies": {
+    "@nuxt/kit": "^3.12.0 || ^4.0.0",
+    "@santosalan/sealcomms": "file:../sealcomms-js",
+    "defu": "^6.1.4"
+  },
+  "devDependencies": {
+    "@nuxt/module-builder": "^1.0.4",
+    "@nuxt/schema": "^4.7.0",
+    "@nuxt/test-utils": "^4.4.0",
+    "@types/node": "^22.20.7",
+    "nuxt": "^4.7.0",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "vue-tsc": "^3.1.0"
+  }
+}
