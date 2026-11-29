@@ -221,6 +221,24 @@ describe('BFF proxy', () => {
   })
 })
 
+describe('SSR marker never goes upstream', () => {
+  const marker = { 'x-sealcomms-nuxt-internal': 'a'.repeat(64) }
+
+  it('is removed from forwarded requests and from the details proxy', async () => {
+    const up = upstream(() => new Response('{}', { status: 200 }))
+    await handleBffRequest(settings, ctx(browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof(), ...marker } }), '/v1/notes', up.fetch))
+    await handleBffRequest(settings, ctx(browser('/api/public/ping', { headers: marker }), '/public/ping', up.fetch))
+    await handleBffRequest(settings, ctx(browser('/api/sealcomms/details', { headers: marker }), '/sealcomms/details', up.fetch))
+    expect(up.calls).toHaveLength(3)
+    for (const c of up.calls) expect(c.headers.has('x-sealcomms-nuxt-internal')).toBe(false)
+  })
+
+  it('is removed by signRequest', () => {
+    const out = signRequest(settings, { request: browser('/api/v1/notes', { headers: { 'x-sealcomms-proof': proof(), ...marker } }), browserPath: '/api/v1/notes', apiUrl: 'http://api.internal/api/v1/notes', peer: {} })
+    expect(out.ok && out.headers.has('x-sealcomms-nuxt-internal')).toBe(false)
+  })
+})
+
 describe('helpers for hosts with their own proxy', () => {
   it('signs one request with a different API method and path', () => {
     const p = proof()

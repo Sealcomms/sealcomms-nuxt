@@ -15,6 +15,7 @@ import {
 import { isTrusted, parseTrustedProxies } from '@santosalan/sealcomms/core'
 import type { EndpointPaths } from '@santosalan/sealcomms'
 import { endpointPaths, joinPath, matchesRoute } from '../shared'
+import { stripMarker } from '../internal'
 
 const LOCAL_ORIGIN = 'http://sealcomms-upstream.local'
 
@@ -171,6 +172,15 @@ function diagnose(res: Response, signer: BffSigner, log: Pick<Console, 'warn'>):
   }
 }
 
+function withoutMarker(request: Request): Request {
+  const init: RequestInit & { duplex?: 'half' } = { method: request.method, headers: stripMarker(new Headers(request.headers)), redirect: 'manual' }
+  if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
+    init.body = request.body
+    init.duplex = 'half'
+  }
+  return new Request(request.url, init)
+}
+
 function badGateway(): Response {
   return new Response('Bad gateway', { status: 502, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } })
 }
@@ -190,7 +200,8 @@ export async function handleBffRequest(settings: BffSettings, ctx: BffRequestCon
   const f = fetchFor(target, ctx)
   try {
     if (apiPath === joinPath(endpoints.details) || apiPath === joinPath(endpoints.handshake)) {
-      return await proxyMechanismEndpoint(request, { apiUrl: target, fetch: f, forwarded, trust })
+      const clean = request.headers.has('x-sealcomms-nuxt-internal') ? withoutMarker(request) : request
+      return await proxyMechanismEndpoint(clean, { apiUrl: target, fetch: f, forwarded, trust })
     }
     const signer = signerFor(settings)
     const res = await forwardRequest(request, {
@@ -202,7 +213,9 @@ export async function handleBffRequest(settings: BffSettings, ctx: BffRequestCon
       excluded: apiPath === joinPath(endpoints.clientIncidents) || isExcluded(settings, joinPath(ctx.browserPath), browserBaseOf(ctx.browserPath, ctx.apiPath)),
       target: () => ({ url: target }),
       transformHeaders: async (headers, req) => {
+        stripMarker(headers)
         await ctx.transformHeaders?.(headers, req, target.href)
+        stripMarker(headers)
       },
     })
     diagnose(res, signer, log)
@@ -226,7 +239,7 @@ export interface SignInput {
 /** Route signing for hosts with their own proxy: API headers for one request (10.2, 10.3, 10.5). */
 export function signRequest(settings: Pick<BffSettings, 'clientId' | 'secret' | 'trustForwardedHeaders' | 'trustedProxies' | 'excludedRoutes'>, input: SignInput & { excluded?: boolean }): PrepareResult {
   const request = input.request
-  return prepareApiHeaders({
+  const prepared = prepareApiHeaders({
     signer: signerFor(settings),
     browserMethod: input.request.method,
     browserUrl: input.browserPath,
@@ -237,4 +250,6 @@ export function signRequest(settings: Pick<BffSettings, 'clientId' | 'secret' | 
     forwarded: forwardedInfo(input.request, settings, input.peer),
     excluded: input.excluded,
   })
+  if (prepared.ok) stripMarker(prepared.headers)
+  return prepared
 }

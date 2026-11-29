@@ -5,7 +5,7 @@ import { shallowRef } from 'vue'
 import type { SealcommsNuxt } from './types'
 import { endpointPaths, isProtected, resolveApiBase, resolveTarget, ssrRefusal, toBool, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from './shared'
 import { forwardedFrom, type ForwardedInfo } from '@santosalan/sealcomms/bff'
-import { INTERNAL_HEADER, internalToken } from './internal'
+import { INTERNAL_HEADER, issueMarker } from './internal'
 import { publishedExclusions } from '#sealcomms/pins'
 import { defineNuxtPlugin, useRequestEvent, useRequestURL, useRuntimeConfig, useState } from '#imports'
 
@@ -73,7 +73,7 @@ export default defineNuxtPlugin({
         if (f.host) headers.set('x-forwarded-host', f.host)
         if (f.proto) headers.set('x-forwarded-proto', f.proto)
         // Same-process BFF: lets it take these values instead of its own (empty) peer.
-        if (local) headers.set(INTERNAL_HEADER, internalToken())
+        if (local) headers.set(INTERNAL_HEADER, issueMarker({ for: f.for, host: f.host, proto: f.proto }))
       }
       const f = ((event as { fetch?: typeof fetch } | undefined)?.fetch ?? globalThis.fetch) as typeof fetch
       // A plain object: Nitro's event fetch spreads init.headers, which drops a Headers instance.

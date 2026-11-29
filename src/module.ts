@@ -222,6 +222,7 @@ export default defineNuxtModule<ModuleOptions>({
     const serverUtils = resolver.resolve('./runtime/server/utils/sealcomms')
     addServerImports(['useSealcommsSigner', 'signSealcommsRequest', 'forwardSealcommsRequest', 'sealcommsBffSettings', 'sealcommsPeer'].map(name => ({ name, from: serverUtils })))
 
+    addServerPlugin(resolver.resolve('./runtime/server/marker-guard'))
     if (bffEnabled) {
       addServerPlugin(resolver.resolve('./runtime/server/plugin'))
       addServerHandler({ route: `${prefix}/**`, handler: resolver.resolve('./runtime/server/handler') })

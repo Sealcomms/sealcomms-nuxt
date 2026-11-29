@@ -3,7 +3,7 @@ import type { H3Event } from 'h3'
 import type { BffSigner, ForwardedInfo, PrepareResult } from '@santosalan/sealcomms/bff'
 import { getRequestHost, getRequestIP, getRequestProtocol, getRequestURL, readRawBody, toWebRequest } from 'h3'
 import { useNitroApp, useRuntimeConfig } from 'nitropack/runtime'
-import { INTERNAL_HEADER, isInternalToken } from '../../internal'
+import { consumeMarker, INTERNAL_HEADER, stripMarker } from '../../internal'
 import { handleBffRequest, signerFor, signRequest, type BffSettings, type PeerInfo } from '../bff'
 import { endpointPaths, joinPath, toBool, toList, type SealcommsPrivateRuntimeConfig, type SealcommsPublicRuntimeConfig } from '../../shared'
 
@@ -77,7 +77,7 @@ export async function signSealcommsRequest(
     const raw = await readRawBody(event, false)
     body = raw ? new Uint8Array(raw) : null
   }
-  const request = new Request(getRequestURL(event).href, { method, headers: event.headers })
+  const request = new Request(getRequestURL(event).href, { method, headers: stripMarker(new Headers(event.headers)) })
   const result = signRequest(settings, {
     request,
     browserPath: getRequestURL(event).pathname,
@@ -101,17 +101,19 @@ export async function forwardSealcommsRequest(event: H3Event, options: { apiPath
   let request = toWebRequest(event)
   let trustedForwarded: ForwardedInfo | undefined
   if (request.headers.has(INTERNAL_HEADER)) {
-    const internal = isInternalToken(request.headers.get(INTERNAL_HEADER))
     const headers = new Headers(request.headers)
-    headers.delete(INTERNAL_HEADER)
-    if (internal) {
+    const seen = {
+      for: headers.get('x-forwarded-for') ?? undefined,
+      host: headers.get('x-forwarded-host') ?? undefined,
+      proto: headers.get('x-forwarded-proto') ?? undefined,
+    }
+    const vouched = consumeMarker(headers.get(INTERNAL_HEADER), seen)
+    stripMarker(headers)
+    if (vouched) {
       trustedForwarded = {}
-      const f = headers.get('x-forwarded-for')
-      const h = headers.get('x-forwarded-host')
-      const p = headers.get('x-forwarded-proto')
-      if (f) trustedForwarded.for = f
-      if (h) trustedForwarded.host = h
-      if (p) trustedForwarded.proto = p
+      if (vouched.for) trustedForwarded.for = vouched.for
+      if (vouched.host) trustedForwarded.host = vouched.host
+      if (vouched.proto) trustedForwarded.proto = vouched.proto
     }
     const init: RequestInit & { duplex?: 'half' } = { method: request.method, headers, redirect: 'manual' }
     if (request.body && request.method !== 'GET' && request.method !== 'HEAD') {
