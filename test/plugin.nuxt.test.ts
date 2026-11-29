@@ -33,6 +33,17 @@ describe('client plugin', () => {
     expect(raw.status).toBe(201)
   })
 
+  it('sends non-JSON bodies through $fetch as raw sealed bodies with their type', async () => {
+    const s = useSealcomms()
+    const login = await s.$fetch<{ token: string }>('/v1/auth/login', { method: 'POST', body: { email: 'user@example.test', password: 'secret' } })
+    const auth = { authorization: `Bearer ${login.token}` }
+    const form = await s.$fetch<{ type: string, text: string }>('/v1/echo', { method: 'POST', headers: auth, body: new URLSearchParams({ a: '1', b: 'two words' }) })
+    expect(form.type).toContain('application/x-www-form-urlencoded')
+    expect(form.text).toBe('a=1&b=two+words')
+    const json = await s.$fetch<{ type: string | null, data: unknown }>('/v1/echo', { method: 'POST', headers: auth, body: { x: 1 } })
+    expect(json).toMatchObject({ type: null, data: { x: 1 } })
+  })
+
   it('uses the host i18n first, then module messages, then English', () => {
     const s = useSealcomms()
     expect(s.translate('sealcomms.unavailable')).toBe('Serviço indisponível')
@@ -76,5 +87,16 @@ describe('client plugin', () => {
     await s.logout()
     expect(s.hasSession.value).toBe(false)
     expect(events().ended).toContain('logout')
+  })
+
+  it('refuses forbidden form field names with a notified SealcommsError', async () => {
+    const s = useSealcomms()
+    const form = new FormData()
+    form.append('__proto__[polluted]', 'x')
+    const err = await s.$fetch('/v1/notes', { method: 'POST', headers: { authorization: 'Bearer t' }, body: form }).catch(e => e)
+    const sealed = sealcommsErrorOf(err)
+    expect(sealed?.code).toBe('forbidden_field')
+    expect(sealed?.messageKey).toBe('sealcomms.generic')
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
   })
 })

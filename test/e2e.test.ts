@@ -111,6 +111,15 @@ describe('playground', async () => {
     c.destroy()
   })
 
+  it('forwards raw sealed bodies through the BFF byte for byte', async () => {
+    const c = client()
+    const token = await login(c)
+    const res = await c.fetch('/v1/echo', { method: 'POST', headers: { 'authorization': `Bearer ${token}`, 'content-type': 'text/csv' }, body: 'a,b\n1,2\n' })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ type: 'text/csv', text: 'a,b\n1,2\n' })
+    c.destroy()
+  })
+
   it('shows the application only sealed response headers', async () => {
     const c = client()
     const token = await login(c)

@@ -15,6 +15,7 @@ export default defineEventHandler(event => handleFakeApi(toWebRequest(event), {
       { browser: 'POST /api/v1/auth/login', api: 'POST /fake-api/v1/auth/login' },
       { browser: 'GET /api/v1/me', api: 'GET /fake-api/v1/me' },
       { browser: '* /api/v1/notes', api: '* /fake-api/v1/notes' },
+      { browser: 'POST /api/v1/echo', api: 'POST /fake-api/v1/echo' },
       { browser: 'GET /api/v1/files/{name}', api: 'GET /fake-api/v1/files/{name}' },
       { browser: 'POST /api/sealcomms/incidents', api: 'POST /fake-api/sealcomms/incidents' },
     ],

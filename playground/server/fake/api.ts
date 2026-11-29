@@ -15,6 +15,7 @@ import {
   matchPattern,
   mechanismErrorBody,
   normalizePath,
+  openBlocks,
   openRequestPayload,
   paramsString,
   publicKeyFromSecret,
@@ -52,7 +53,7 @@ export interface FakeApiOptions {
 }
 
 type Json = unknown
-interface Ctx { data: Json, sessionId: string | null, query: string }
+interface Ctx { data: Json, sessionId: string | null, query: string, raw: { type: string, text: string } | null }
 type Result = { status?: number, json?: Json, headers?: Record<string, string>, wireHeaders?: Record<string, string> } | { file: { name: string, type: string, bytes: Uint8Array } }
 
 const handshakes = new Map<string, { secret: Uint8Array, expires: number }>()
@@ -152,6 +153,8 @@ const routes: Record<string, (ctx: Ctx) => Result> = {
     notes.push(note)
     return { status: 201, json: note }
   },
+  // Non-JSON bodies (forms, text) arrive as raw sealed bodies with their media type (9.3).
+  'POST /v1/echo': ctx => ({ json: { type: ctx.raw?.type ?? null, text: ctx.raw?.text ?? null, data: ctx.data } }),
   'GET /v1/files/report': () => ({
     file: { name: 'report.txt', type: 'text/plain', bytes: new TextEncoder().encode('Sealed download from the playground.\n'.repeat(64)) },
   }),
@@ -179,7 +182,12 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   const proof = req.headers.get('x-sealcomms-proof')
   let payload: unknown
   let handshake = null as { id?: unknown, public_key?: unknown } | null
-  if (proof !== null) payload = proof
+  let rawWire: Uint8Array | null = null
+  if (proof !== null) {
+    payload = proof
+    const buf = method === 'GET' || method === 'DELETE' ? null : new Uint8Array(await req.arrayBuffer())
+    rawWire = buf && buf.length > 0 ? buf : null
+  }
   else if (ct.includes('application/json')) {
     let body: unknown
     try {
@@ -242,8 +250,21 @@ export async function handleFakeApi(req: Request, opts: FakeApiOptions): Promise
   nonces.set(nonceKey, now() + 180)
   for (const [k, exp] of nonces) if (exp < now()) nonces.delete(k)
 
+  let raw: Ctx['raw'] = null
+  if (rawWire) {
+    const desc = env.body as { prefix?: string, size?: number, type?: string } | undefined
+    const prefix = fromBase64(desc?.prefix)
+    if (!desc || !prefix || typeof desc.type !== 'string' || desc.type === '') return error('file_manifest')
+    try {
+      const bytes = openBlocks(rawWire, { fileKey: fileKey(opened.minuteKey, prefix), prefix, firstBlock: 0, final: true, expectedSize: desc.size })
+      raw = { type: desc.type, text: new TextDecoder().decode(bytes) }
+    }
+    catch {
+      return error('file_invalid')
+    }
+  }
   const handler = routes[`${method} ${path}`]
-  const result: Result = handler ? handler({ data: env.data ?? null, sessionId, query: String(env.query) }) : { status: 404, json: { message: 'Not found' } }
+  const result: Result = handler ? handler({ data: env.data ?? null, sessionId, query: String(env.query), raw }) : { status: 404, json: { message: 'Not found' } }
   const rid = toBase64(opened.nonce)
   if ('file' in result) {
     const f = result.file
