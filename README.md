@@ -11,15 +11,15 @@ It works with Nuxt 3 (≥ 3.12) and Nuxt 4.
 
 ## Install in 5 minutes
 
-**1. Add the module.** While the repositories are private, install from GitHub. You need SSH access to both repositories, because the module depends on `github:Sealcomms/sealcomms-js`. npm clones both and builds them on install (`prepare` script); `dist/` is not committed.
+**1. Add the module.** Both packages are on npm; the module depends on the core, `@santosalan/sealcomms`.
 
 ```bash
-npm install github:Sealcomms/sealcomms-nuxt#<full commit sha of v1.0.0-beta.4>
+npm install @santosalan/sealcomms-nuxt@beta
 ```
 
-Install by **full commit SHA** until the packages are on the registry with npm provenance: never a branch, and not a tag either, because tags can be moved. The module itself depends on `github:Sealcomms/sealcomms-js#5189873c481127e888e85aff2a658cee271afdff` (the commit of the core's `v1.0.0-beta.4`). A moving reference would change the code, and the pin checks, under you.
+Commit your lockfile and keep exact versions in production. Check the registry signatures of what you installed with `npm audit signatures`.
 
-**Updating:** take the release tag, resolve it to its commit with `git rev-parse <tag>^{commit}` in a clone, review the diff, and put the new SHA in your `package.json`. This module's own dependency on the core is updated the same way. Once both packages are published with provenance, switch to exact registry versions and check them with `npm audit signatures`.
+**Updating:** read the release notes, review the diff between the two tags, then install the new version and commit the lockfile.
 
 ### Install from local checkouts
 
@@ -41,7 +41,7 @@ Then depend on the tarballs, with an override so the module uses the same core t
 {
   "dependencies": {
     "@santosalan/sealcomms": "file:vendor/santosalan-sealcomms-1.0.0-beta.4.tgz",
-    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.4.tgz"
+    "@santosalan/sealcomms-nuxt": "file:vendor/santosalan-sealcomms-nuxt-1.0.0-beta.6.tgz"
   },
   "overrides": {
     "@santosalan/sealcomms": "$@santosalan/sealcomms"
@@ -51,7 +51,7 @@ Then depend on the tarballs, with an override so the module uses the same core t
 
 Tarballs never run `prepare`. Re-pack and reinstall after changing a checkout. `npm run dev:link-core` (see Development) is only for working on this module, not for apps.
 
-Then add the module to `nuxt.config.ts`. You can also use `npx nuxi module add @santosalan/sealcomms-nuxt` once the package is published.
+Then add the module to `nuxt.config.ts`. You can also use `npx nuxi module add @santosalan/sealcomms-nuxt`.
 
 ```ts
 export default defineNuxtConfig({
@@ -409,7 +409,7 @@ Without the worker, `download()` assembles the file in memory and saves it throu
 ## Development
 
 ```bash
-npm install           # needs SSH access to github:Sealcomms/sealcomms-js; runs the build (prepare)
+npm install           # installs the core from npm and runs the build (prepare)
 npm run dev:link-core # optional: use a sibling ../sealcomms-js checkout instead (not saved)
 npm run dev:prepare   # stub build + types
 npm run dev           # playground at http://localhost:3000 (login: any email, password "secret")
@@ -420,7 +420,7 @@ npm run build         # dist/ via @nuxt/module-builder
 
 The playground's `server/fake/api.ts` is a tiny in-memory Sealcomms API built on `@santosalan/sealcomms/core`. It runs in the same Nitro app at `/fake-api`, and the BFF at `/api` forwards to it with route signatures required. It is demo code with demo keys, not a server implementation.
 
-The core package is a git dependency pinned to a commit SHA (`github:Sealcomms/sealcomms-js#5189873c481127e888e85aff2a658cee271afdff`, its `v1.0.0-beta.4`) while it is private; switch to a version range once it is published. No lockfile is committed for the same reason. To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, when GitHub is not reachable, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
+The core package comes from npm (`@santosalan/sealcomms`). To develop against a local checkout of the core in `../sealcomms-js`, run `npm run dev:link-core` after `npm install` (or instead of it, with an existing `node_modules`). It links the folder without changing `package.json`; run it again after every `npm install`. This is for module development only; apps use the recipe in "Install from local checkouts".
 
 Points found in the core package while building this module are listed in [CORE-FEEDBACK.md](CORE-FEEDBACK.md).
 
